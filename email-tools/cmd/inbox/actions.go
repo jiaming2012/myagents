@@ -17,6 +17,7 @@ import (
 //
 //	inbox actions [--all]                 list open items (all with --all), one per line: id, status, subject, text
 //	inbox actions done ID...              mark items done; an email id marks the email as a whole
+//	inbox actions discard ID...           mark items as not to be done
 //	inbox actions reopen ID...            make items open again
 //	inbox actions uploaded ID [--task T]  record an upload made elsewhere, with the Todoist task id if known
 //	inbox actions sync-todoist [--dry-run]
@@ -41,12 +42,12 @@ func runActions(args []string) {
 	switch verb {
 	case "":
 		listActions(insights, state, args)
-	case "done", "reopen", "uploaded":
+	case "done", "discard", "reopen", "uploaded":
 		markActions(root, insights, state, verb, args)
 	case "sync-todoist":
 		syncTodoist(root, insights, state, args)
 	default:
-		fail("unknown actions command %q (list, done, reopen, uploaded, sync-todoist)", verb)
+		fail("unknown actions command %q (list, done, discard, reopen, uploaded, sync-todoist)", verb)
 	}
 }
 
@@ -82,7 +83,7 @@ func markActions(root string, insights *pipeline.InsightsManifest, state *pipeli
 	if len(ids) == 0 {
 		fail("inbox actions %s needs at least one id", verb)
 	}
-	status := map[string]string{"done": pipeline.ActionDone, "reopen": pipeline.ActionOpen, "uploaded": pipeline.ActionUploaded}[verb]
+	status := map[string]string{"done": pipeline.ActionDone, "discard": pipeline.ActionDiscarded, "reopen": pipeline.ActionOpen, "uploaded": pipeline.ActionUploaded}[verb]
 	for _, id := range ids {
 		emailID, text, ok := pipeline.FindActionItem(insights, id)
 		if !ok {
