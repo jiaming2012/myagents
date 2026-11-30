@@ -131,7 +131,7 @@ func (m *model) buildActionItems() {
 				subject:  ins.Subject,
 				from:     ins.From,
 				topic:    ins.Topic,
-				selected: rec.Status == pipeline.ActionOpen,
+				selected: false, // the Operator picks what to upload; nothing is picked for them
 				status:   rec.Status,
 			})
 		}
@@ -298,7 +298,7 @@ func (m *model) applyUploads(results []uploadResult) error {
 func (m *model) setStatus(idx int, status string) error {
 	ai := &m.actionItems[idx]
 	ai.status = status
-	ai.selected = status == pipeline.ActionOpen
+	ai.selected = false
 	m.state.Mark(ai.emailID, ai.text, ai.status, "")
 	return pipeline.SaveActionState(m.root, m.state)
 }
