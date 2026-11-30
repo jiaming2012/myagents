@@ -157,8 +157,9 @@ The analyze step (both the `prepare-chunk` Go helper and the Claude Code interac
 | space | Toggle selection (action items) |
 | a | Select/deselect all (action items) |
 | u | Upload to Todoist |
-| d | Mark done; on a handled item, reopen (action items; saved at once) |
-| x | Discard, the item will not be done; on a handled item, reopen |
+| d | Mark done, whatever the item was; an uploaded one keeps its task id (action items; saved at once) |
+| x | Discard: the item will not be done and wants no task |
+| o | Reopen a handled item. The only key that does, so d on an uploaded item never loses the upload |
 | q | Quit (with confirmation in cleanup) |
 
 ### Quit Confirmation
