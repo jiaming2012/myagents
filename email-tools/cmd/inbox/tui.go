@@ -21,10 +21,10 @@ var (
 	acctStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
 	helpStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 
-	urgentStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("9"))
-	actionStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("11"))
-	fyiStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("12"))
-	topicStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("5"))
+	urgentStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("9"))
+	actionStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("11"))
+	fyiStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("12"))
+	topicStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("5"))
 	summaryStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("7"))
 )
 
@@ -49,13 +49,18 @@ type displayItem struct {
 }
 
 type actionItem struct {
+	emailID  string
+	id       string
 	text     string
 	subject  string
 	from     string
 	topic    string
 	selected bool
-	uploaded bool
+	status   string // pipeline.ActionOpen, ActionUploaded or ActionDone
 }
+
+// handled says the item is no longer open: uploaded to Todoist or done.
+func (ai actionItem) handled() bool { return ai.status != pipeline.ActionOpen }
 
 // --- model ---
 
@@ -83,9 +88,17 @@ type model struct {
 	quitConfirming bool // waiting for y/n to quit
 	statusMsg      string
 	todoistClient  *todoist.Client
+
+	// The Operator's state over the action items, saved to actions.json under root
+	// whenever it changes (an upload, d).
+	root  string
+	state *pipeline.ActionState
 }
 
-func newModel(accounts []acctData, tc *todoist.Client) model {
+func newModel(accounts []acctData, tc *todoist.Client, root string, state *pipeline.ActionState) model {
+	if state == nil {
+		state = &pipeline.ActionState{Items: map[string]pipeline.ActionRecord{}}
+	}
 	m := model{
 		accounts:      accounts,
 		acctIdx:       -1,
@@ -93,6 +106,8 @@ func newModel(accounts []acctData, tc *todoist.Client) model {
 		height:        24,
 		width:         80,
 		todoistClient: tc,
+		root:          root,
+		state:         state,
 	}
 
 	for _, acct := range accounts {
@@ -108,12 +123,16 @@ func (m *model) buildActionItems() {
 	m.actionItems = nil
 	for _, ins := range m.all {
 		for _, item := range ins.ActionItems {
+			rec := m.state.Record(ins.EmailID, item)
 			m.actionItems = append(m.actionItems, actionItem{
+				emailID:  ins.EmailID,
+				id:       rec.ID,
 				text:     item,
 				subject:  ins.Subject,
 				from:     ins.From,
 				topic:    ins.Topic,
-				selected: true,
+				selected: rec.Status == pipeline.ActionOpen,
+				status:   rec.Status,
 			})
 		}
 	}
@@ -246,31 +265,59 @@ func (m model) cursorToItemIdx(cursor int) int {
 	return len(m.items) - 1
 }
 
-// uploadResultMsg is sent after the Todoist upload goroutine completes.
+// uploadResult is one item that reached Todoist, and the task it became.
+type uploadResult struct {
+	idx    int
+	taskID string
+}
+
+// uploadResultMsg is sent after the Todoist upload goroutine completes. The results
+// are the items that were created before any error.
 type uploadResultMsg struct {
-	uploaded int
-	err      error
+	results []uploadResult
+	err     error
+}
+
+// applyUploads records each uploaded item in the state and saves it, so the upload
+// survives quitting and is never repeated.
+func (m *model) applyUploads(results []uploadResult) error {
+	for _, r := range results {
+		ai := &m.actionItems[r.idx]
+		ai.status = pipeline.ActionUploaded
+		ai.selected = false
+		m.state.Mark(ai.emailID, ai.text, pipeline.ActionUploaded, r.taskID)
+	}
+	if len(results) == 0 {
+		return nil
+	}
+	return pipeline.SaveActionState(m.root, m.state)
+}
+
+// toggleDone marks an open item done, or reopens a handled one, and saves.
+func (m *model) toggleDone(idx int) error {
+	ai := &m.actionItems[idx]
+	if ai.handled() {
+		ai.status = pipeline.ActionOpen
+		ai.selected = true
+	} else {
+		ai.status = pipeline.ActionDone
+		ai.selected = false
+	}
+	m.state.Mark(ai.emailID, ai.text, ai.status, "")
+	return pipeline.SaveActionState(m.root, m.state)
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case uploadResultMsg:
-		if msg.err != nil {
-			m.statusMsg = fmt.Sprintf("Upload failed: %v", msg.err)
-		} else {
-			m.statusMsg = fmt.Sprintf("Uploaded %d tasks to Todoist", msg.uploaded)
-			// Mark uploaded items
-			count := 0
-			for i := range m.actionItems {
-				if m.actionItems[i].selected && !m.actionItems[i].uploaded {
-					m.actionItems[i].uploaded = true
-					m.actionItems[i].selected = false
-					count++
-					if count >= msg.uploaded {
-						break
-					}
-				}
-			}
+		saveErr := m.applyUploads(msg.results)
+		switch {
+		case msg.err != nil:
+			m.statusMsg = fmt.Sprintf("Uploaded %d, then failed: %v", len(msg.results), msg.err)
+		case saveErr != nil:
+			m.statusMsg = fmt.Sprintf("Uploaded %d tasks to Todoist but could not save actions.json: %v", len(msg.results), saveErr)
+		default:
+			m.statusMsg = fmt.Sprintf("Uploaded %d tasks to Todoist", len(msg.results))
 		}
 		m.confirming = false
 		return m, nil
@@ -416,14 +463,25 @@ func (m model) updateActionView(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Toggle all: if all selected, deselect all; otherwise select all
 		allSelected := true
 		for _, ai := range m.actionItems {
-			if !ai.selected && !ai.uploaded {
+			if !ai.selected && !ai.handled() {
 				allSelected = false
 				break
 			}
 		}
 		for i := range m.actionItems {
-			if !m.actionItems[i].uploaded {
+			if !m.actionItems[i].handled() {
 				m.actionItems[i].selected = !allSelected
+			}
+		}
+
+	case "d":
+		if m.actionCursor < len(m.actionItems) {
+			if err := m.toggleDone(m.actionCursor); err != nil {
+				m.statusMsg = fmt.Sprintf("Could not save actions.json: %v", err)
+			} else if m.actionItems[m.actionCursor].handled() {
+				m.statusMsg = "Marked done"
+			} else {
+				m.statusMsg = "Reopened"
 			}
 		}
 
@@ -434,7 +492,7 @@ func (m model) updateActionView(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		selected := 0
 		for _, ai := range m.actionItems {
-			if ai.selected && !ai.uploaded {
+			if ai.selected && !ai.handled() {
 				selected++
 			}
 		}
@@ -457,7 +515,7 @@ func (m *model) uploadToTodoist() tea.Cmd {
 	}
 	var items []uploadItem
 	for i, ai := range m.actionItems {
-		if ai.selected && !ai.uploaded {
+		if ai.selected && !ai.handled() {
 			items = append(items, uploadItem{
 				idx:  i,
 				text: ai.text,
@@ -469,18 +527,18 @@ func (m *model) uploadToTodoist() tea.Cmd {
 	client := m.todoistClient
 	return func() tea.Msg {
 		ctx := context.Background()
-		uploaded := 0
+		var results []uploadResult
 		for _, item := range items {
-			err := client.CreateTask(ctx, todoist.Task{
+			taskID, err := client.CreateTask(ctx, todoist.Task{
 				Content:     item.text,
 				Description: item.desc,
 			})
 			if err != nil {
-				return uploadResultMsg{uploaded: uploaded, err: err}
+				return uploadResultMsg{results: results, err: err}
 			}
-			uploaded++
+			results = append(results, uploadResult{idx: item.idx, taskID: taskID})
 		}
-		return uploadResultMsg{uploaded: uploaded}
+		return uploadResultMsg{results: results}
 	}
 }
 
@@ -611,6 +669,9 @@ func (m model) View() string {
 			}
 
 			urgTag := urgencyTag(ins.Urgency)
+			if urgTag != "" && !m.state.NeedsAction(ins) && ins.Urgency != "fyi" {
+				urgTag = dimStyle.Render("[DONE]")
+			}
 
 			subj := ins.Subject
 			maxSubj := m.width - 30
@@ -661,7 +722,14 @@ func (m model) View() string {
 			if len(ins.ActionItems) > 0 {
 				b.WriteString(actionStyle.Render("  Action items:") + "\n")
 				for _, item := range ins.ActionItems {
-					b.WriteString("    → " + item + "\n")
+					switch m.state.StatusOf(ins.EmailID, item) {
+					case pipeline.ActionOpen:
+						b.WriteString("    → " + item + "\n")
+					case pipeline.ActionUploaded:
+						b.WriteString(dimStyle.Render("    ↑ "+item+" (in Todoist)") + "\n")
+					default:
+						b.WriteString(dimStyle.Render("    ✓ "+item+" (done)") + "\n")
+					}
 				}
 			}
 		}
@@ -699,13 +767,17 @@ func (m model) viewActionItems() string {
 	var b strings.Builder
 
 	// Header with counts
-	selected := 0
+	selected, open := 0, 0
 	for _, ai := range m.actionItems {
-		if ai.selected && !ai.uploaded {
+		if ai.handled() {
+			continue
+		}
+		open++
+		if ai.selected {
 			selected++
 		}
 	}
-	b.WriteString(activeTab.Render(fmt.Sprintf("=== Action Items (%d selected / %d total) ===", selected, len(m.actionItems))))
+	b.WriteString(activeTab.Render(fmt.Sprintf("=== Action Items (%d selected / %d open / %d total) ===", selected, open, len(m.actionItems))))
 	b.WriteString("\n\n")
 
 	// List
@@ -723,9 +795,12 @@ func (m model) viewActionItems() string {
 		}
 
 		check := "[ ]"
-		if ai.uploaded {
+		switch {
+		case ai.status == pipeline.ActionUploaded:
+			check = dimStyle.Render("[↑]")
+		case ai.status == pipeline.ActionDone:
 			check = dimStyle.Render("[✓]")
-		} else if ai.selected {
+		case ai.selected:
 			check = activeTab.Render("[x]")
 		}
 
@@ -738,14 +813,21 @@ func (m model) viewActionItems() string {
 			text = text[:maxText-3] + "..."
 		}
 
-		if ai.uploaded {
+		if ai.handled() {
+			if i == m.actionCursor {
+				cursor = activeTab.Render(cursor)
+			}
 			b.WriteString(fmt.Sprintf("%s%s %s\n", cursor, check, dimStyle.Render(text)))
 		} else if i == m.actionCursor {
 			b.WriteString(activeTab.Render(cursor) + fmt.Sprintf("%s %s\n", check, text))
 		} else {
 			b.WriteString(fmt.Sprintf("%s%s %s\n", cursor, check, text))
 		}
-		b.WriteString(fmt.Sprintf("      %s — %s\n", dimStyle.Render(ai.topic), fromStyle.Render(ai.from)))
+		meta := fmt.Sprintf("      %s — %s", dimStyle.Render(ai.topic), fromStyle.Render(ai.from))
+		if ai.handled() {
+			meta += dimStyle.Render(" — " + ai.status)
+		}
+		b.WriteString(meta + "\n")
 		lines += 2
 	}
 
@@ -789,6 +871,7 @@ func (m model) renderActionHelp() string {
 		"space select",
 		"a select all",
 		"u upload to Todoist",
+		"d done/reopen",
 		"esc back",
 	}
 	return helpStyle.Render("  " + strings.Join(parts, "  |  "))

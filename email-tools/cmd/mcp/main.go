@@ -35,20 +35,29 @@ type figure struct {
 	AsOf  string  `json:"as_of,omitempty"`
 }
 
-// figures are the Key Indicators: how many analysed emails need action, and how long
-// ago the last download finished. A figure whose cache does not exist is left out
+// figures are the Key Indicators: how many analysed emails still need action, and how
+// long ago the last download finished. An email needs action while its analysis says
+// so and at least one of its action items is open, neither uploaded to Todoist nor
+// marked done (pipeline.ActionState). A figure whose cache does not exist is left out
 // rather than invented; Clearspan learns the names on connect, so the first download
 // and analysis should happen before the Source is connected.
-func figures(dl *pipeline.DownloadManifest, ins *pipeline.InsightsManifest, now time.Time) []figure {
+func figures(dl *pipeline.DownloadManifest, ins *pipeline.InsightsManifest, st *pipeline.ActionState, now time.Time) []figure {
 	var out []figure
 	if ins != nil {
+		if st == nil {
+			st = &pipeline.ActionState{Items: map[string]pipeline.ActionRecord{}}
+		}
 		n := 0
 		for _, i := range ins.Insights {
-			if i.Urgency == "urgent" || i.Urgency == "action_needed" {
+			if st.NeedsAction(i) {
 				n++
 			}
 		}
-		out = append(out, figure{"action_needed", float64(n), "emails", ins.UpdatedAt.Format(time.RFC3339)})
+		asOf := ins.UpdatedAt.Time
+		if st.UpdatedAt.After(asOf) {
+			asOf = st.UpdatedAt
+		}
+		out = append(out, figure{"action_needed", float64(n), "emails", asOf.Format(time.RFC3339)})
 	}
 	if dl != nil {
 		hours := math.Round(now.Sub(dl.UpdatedAt).Hours()*10) / 10
@@ -91,15 +100,48 @@ func status(dl *pipeline.DownloadManifest, ins *pipeline.InsightsManifest) statu
 	return s
 }
 
+// insightView is an analysed email as list_insights returns it: the analysis, with
+// action_items narrowed to the open ones and the handled ones listed with their state.
+type insightView struct {
+	pipeline.EmailInsight
+	NeedsAction        bool            `json:"needs_action"`
+	HandledActionItems []handledAction `json:"handled_action_items,omitempty"`
+}
+
+type handledAction struct {
+	ID            string `json:"id"`
+	Text          string `json:"text"`
+	Status        string `json:"status"`
+	TodoistTaskID string `json:"todoist_task_id,omitempty"`
+}
+
 // selectInsights keeps the insights of one urgency (all when urgency is empty), at most
-// limit of them (all when limit is 0), in the order they were analysed.
-func selectInsights(all []pipeline.EmailInsight, urgency string, limit int) []pipeline.EmailInsight {
-	out := []pipeline.EmailInsight{}
+// limit of them (all when limit is 0), in the order they were analysed. Asked for
+// urgent or action_needed, it keeps only the emails that still need action.
+func selectInsights(all []pipeline.EmailInsight, st *pipeline.ActionState, urgency string, limit int) []insightView {
+	if st == nil {
+		st = &pipeline.ActionState{Items: map[string]pipeline.ActionRecord{}}
+	}
+	out := []insightView{}
 	for _, i := range all {
 		if urgency != "" && i.Urgency != urgency {
 			continue
 		}
-		out = append(out, i)
+		needs := st.NeedsAction(i)
+		if (urgency == "urgent" || urgency == "action_needed") && !needs {
+			continue
+		}
+		v := insightView{EmailInsight: i, NeedsAction: needs}
+		v.ActionItems = nil
+		for _, item := range i.ActionItems {
+			rec := st.Record(i.EmailID, item)
+			if rec.Status == pipeline.ActionOpen {
+				v.ActionItems = append(v.ActionItems, item)
+			} else {
+				v.HandledActionItems = append(v.HandledActionItems, handledAction{rec.ID, rec.Text, rec.Status, rec.TodoistTaskID})
+			}
+		}
+		out = append(out, v)
 		if limit > 0 && len(out) == limit {
 			break
 		}
@@ -114,16 +156,20 @@ func main() {
 		log.Fatalf("run from the email-tools directory (accounts.yaml not found in %s)", root)
 	}
 
-	load := func() (*pipeline.DownloadManifest, *pipeline.InsightsManifest, error) {
+	load := func() (*pipeline.DownloadManifest, *pipeline.InsightsManifest, *pipeline.ActionState, error) {
 		dl, err := pipeline.LoadDownloadManifest(root)
 		if err != nil {
-			return nil, nil, fmt.Errorf("reading emails.json: %w", err)
+			return nil, nil, nil, fmt.Errorf("reading emails.json: %w", err)
 		}
 		ins, err := pipeline.LoadInsightsManifest(root)
 		if err != nil {
-			return nil, nil, fmt.Errorf("reading insights.json: %w", err)
+			return nil, nil, nil, fmt.Errorf("reading insights.json: %w", err)
 		}
-		return dl, ins, nil
+		st, err := pipeline.LoadActionState(root)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("reading actions.json: %w", err)
+		}
+		return dl, ins, st, nil
 	}
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "email-tools", Version: "0.1"}, nil)
@@ -131,14 +177,14 @@ func main() {
 
 	srv.AddTool(&mcp.Tool{
 		Name:        "key_indicators",
-		Description: "The figures this Source reports: action_needed (analysed emails marked urgent or action_needed) and hours_since_download (time since the last inbox download finished). A figure is left out while its cache does not exist yet.",
+		Description: "The figures this Source reports: action_needed (analysed emails marked urgent or action_needed that still have an open action item, one neither uploaded to Todoist nor marked done) and hours_since_download (time since the last inbox download finished). A figure is left out while its cache does not exist yet.",
 		InputSchema: noArgs,
 	}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		dl, ins, err := load()
+		dl, ins, st, err := load()
 		if err != nil {
 			return failed(err), nil
 		}
-		return asJSON(figures(dl, ins, time.Now()))
+		return asJSON(figures(dl, ins, st, time.Now()))
 	})
 
 	srv.AddTool(&mcp.Tool{
@@ -147,7 +193,7 @@ func main() {
 		InputSchema: noArgs,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		dl, ins, err := load()
+		dl, ins, _, err := load()
 		if err != nil {
 			return failed(err), nil
 		}
@@ -156,7 +202,7 @@ func main() {
 
 	srv.AddTool(&mcp.Tool{
 		Name:        "list_insights",
-		Description: "The analysed emails: topic, urgency, summary, why it matters and action items, from insights.json. Filter by urgency (urgent, action_needed, fyi) and cap the count with limit.",
+		Description: "The analysed emails: topic, urgency, summary, why it matters, the action items still open and the handled ones with their state (uploaded to Todoist or done). Filter by urgency (urgent, action_needed, fyi) and cap the count with limit; urgent and action_needed return only emails that still need action.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -175,14 +221,14 @@ func main() {
 				return failed(fmt.Errorf("arguments: %w", err)), nil
 			}
 		}
-		_, ins, err := load()
+		_, ins, st, err := load()
 		if err != nil {
 			return failed(err), nil
 		}
 		if ins == nil {
-			return asJSON([]pipeline.EmailInsight{})
+			return asJSON([]insightView{})
 		}
-		return asJSON(selectInsights(ins.Insights, args.Urgency, args.Limit))
+		return asJSON(selectInsights(ins.Insights, st, args.Urgency, args.Limit))
 	})
 
 	srv.AddTool(&mcp.Tool{

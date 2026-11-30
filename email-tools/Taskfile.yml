@@ -52,6 +52,11 @@ tasks:
     cmds:
       - go run ./cmd/inbox status
 
+  inbox:actions:
+    desc: "Action items outside the TUI: list open ones; -- --all; -- done ID..; -- reopen ID..; -- uploaded ID --task T; -- sync-todoist [--dry-run]"
+    cmds:
+      - go run ./cmd/inbox actions {{.CLI_ARGS}}
+
   inbox:
     desc: Full pipeline - download, analyze, view
     cmds:
