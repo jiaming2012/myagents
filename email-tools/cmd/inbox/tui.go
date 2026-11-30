@@ -56,7 +56,7 @@ type actionItem struct {
 	from     string
 	topic    string
 	selected bool
-	status   string // pipeline.ActionOpen, ActionUploaded or ActionDone
+	status   string // pipeline.ActionOpen, ActionUploaded, ActionDone or ActionDiscarded
 }
 
 // handled says the item is no longer open: uploaded to Todoist or done.
@@ -293,14 +293,15 @@ func (m *model) applyUploads(results []uploadResult) error {
 	return pipeline.SaveActionState(m.root, m.state)
 }
 
-// toggleDone marks an open item done, or reopens a handled one, and saves.
-func (m *model) toggleDone(idx int) error {
+// toggleStatus gives an open item the status (done or discarded), or reopens a
+// handled one, and saves.
+func (m *model) toggleStatus(idx int, status string) error {
 	ai := &m.actionItems[idx]
 	if ai.handled() {
 		ai.status = pipeline.ActionOpen
 		ai.selected = true
 	} else {
-		ai.status = pipeline.ActionDone
+		ai.status = status
 		ai.selected = false
 	}
 	m.state.Mark(ai.emailID, ai.text, ai.status, "")
@@ -474,12 +475,16 @@ func (m model) updateActionView(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 
-	case "d":
+	case "d", "x":
 		if m.actionCursor < len(m.actionItems) {
-			if err := m.toggleDone(m.actionCursor); err != nil {
+			status, said := pipeline.ActionDone, "Marked done"
+			if msg.String() == "x" {
+				status, said = pipeline.ActionDiscarded, "Discarded"
+			}
+			if err := m.toggleStatus(m.actionCursor, status); err != nil {
 				m.statusMsg = fmt.Sprintf("Could not save actions.json: %v", err)
 			} else if m.actionItems[m.actionCursor].handled() {
-				m.statusMsg = "Marked done"
+				m.statusMsg = said
 			} else {
 				m.statusMsg = "Reopened"
 			}
@@ -727,6 +732,8 @@ func (m model) View() string {
 						b.WriteString("    → " + item + "\n")
 					case pipeline.ActionUploaded:
 						b.WriteString(dimStyle.Render("    ↑ "+item+" (in Todoist)") + "\n")
+					case pipeline.ActionDiscarded:
+						b.WriteString(dimStyle.Render("    – "+item+" (discarded)") + "\n")
 					default:
 						b.WriteString(dimStyle.Render("    ✓ "+item+" (done)") + "\n")
 					}
@@ -800,6 +807,8 @@ func (m model) viewActionItems() string {
 			check = dimStyle.Render("[↑]")
 		case ai.status == pipeline.ActionDone:
 			check = dimStyle.Render("[✓]")
+		case ai.status == pipeline.ActionDiscarded:
+			check = dimStyle.Render("[–]")
 		case ai.selected:
 			check = activeTab.Render("[x]")
 		}
@@ -871,7 +880,9 @@ func (m model) renderActionHelp() string {
 		"space select",
 		"a select all",
 		"u upload to Todoist",
-		"d done/reopen",
+		"d done",
+		"x discard",
+		"d/x again reopens",
 		"esc back",
 	}
 	return helpStyle.Render("  " + strings.Join(parts, "  |  "))

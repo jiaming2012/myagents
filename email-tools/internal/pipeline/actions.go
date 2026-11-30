@@ -11,9 +11,10 @@ import (
 
 // The states of an action item. An item with no record is open.
 const (
-	ActionOpen     = "open"
-	ActionUploaded = "uploaded" // handed to Todoist; the task id says which task
-	ActionDone     = "done"
+	ActionOpen      = "open"
+	ActionUploaded  = "uploaded"  // handed to Todoist; the task id says which task
+	ActionDone      = "done"      // the Operator did it
+	ActionDiscarded = "discarded" // the Operator will not do it, and it needs no task
 )
 
 // ActionState is the Operator's state over the analysis's action items, kept in

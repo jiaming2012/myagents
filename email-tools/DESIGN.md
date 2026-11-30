@@ -67,13 +67,16 @@ it done) is the Operator's and must survive that, so it lives in its own file,
 - An action item is named by `ActionID(email_id, text)`, a hash of both. The same item
   keeps its id across re-analysis while its text is unchanged; a rewritten item is a
   new item, and open again.
-- Only handled items have a record (`uploaded`, with the Todoist task id, or `done`).
-  Open is the absence of a record, so an empty or missing file means nothing handled.
+- Only handled items have a record: `uploaded`, with the Todoist task id; `done`, the
+  Operator did it; or `discarded`, the Operator will not do it and wants no task for
+  it. Open is the absence of a record, so an empty or missing file means nothing
+  handled. Done and discarded both leave the figure; the record keeps them apart so
+  the Operator can later tell what was dropped from what was finished.
 - An email **needs action** while its analysis says urgent or action_needed and at
   least one of its items is open. That is what the Clearspan figure counts, and what
   `[ACTION]` versus `[DONE]` means in the TUI. An email with no items listed counts
   until the email itself is marked done (`inbox actions done <email_id>`).
-- `inbox actions` is the hand on this file outside the TUI: list, `done`, `reopen`,
+- `inbox actions` is the hand on this file outside the TUI: list, `done`, `discard`, `reopen`,
   `uploaded --task`, and `sync-todoist`, which marks open items whose text is an
   active Todoist task as uploaded (how uploads made before this file existed were
   reconciled).
@@ -154,7 +157,8 @@ The analyze step (both the `prepare-chunk` Go helper and the Claude Code interac
 | space | Toggle selection (action items) |
 | a | Select/deselect all (action items) |
 | u | Upload to Todoist |
-| d | Mark done, or reopen (action items; saved at once) |
+| d | Mark done; on a handled item, reopen (action items; saved at once) |
+| x | Discard, the item will not be done; on a handled item, reopen |
 | q | Quit (with confirmation in cleanup) |
 
 ### Quit Confirmation

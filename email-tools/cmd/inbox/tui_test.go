@@ -71,4 +71,18 @@ func TestDMarksDoneAndReopens(t *testing.T) {
 	if len(state.Items) != 0 {
 		t.Errorf("reopened item must leave no record: %+v", state.Items)
 	}
+
+	// x discards: handled, so it leaves the figure, but recorded as not done.
+	press("x")
+	if m.actionItems[1].status != pipeline.ActionDiscarded || m.actionItems[1].selected {
+		t.Errorf("after x: %+v", m.actionItems[1])
+	}
+	state, _ = pipeline.LoadActionState(root)
+	if state.StatusOf("m1", "auto renew") != pipeline.ActionDiscarded || state.NeedsAction(m.all[0]) != true {
+		t.Errorf("discarded is saved and distinct from done; mint still has 'pay' open: %+v", state.Items)
+	}
+	press("d")
+	if m.actionItems[1].status != pipeline.ActionOpen {
+		t.Error("d on a discarded item reopens it")
+	}
 }
