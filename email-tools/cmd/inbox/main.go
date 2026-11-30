@@ -26,6 +26,8 @@ func main() {
 		runView(os.Args[2:])
 	case "status":
 		runStatus(os.Args[2:])
+	case "actions":
+		runActions(os.Args[2:])
 	default:
 		printUsage()
 		os.Exit(1)
@@ -41,6 +43,7 @@ Commands:
   ingest-chunk   Parse Claude response and merge into insights.json
   view           View analyzed emails in TUI
   status         Show download/analysis progress
+  actions        List action items, mark them done or reopened, or reconcile with Todoist
 `)
 }
 

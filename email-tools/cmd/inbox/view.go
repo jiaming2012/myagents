@@ -42,9 +42,15 @@ func runView(args []string) {
 	var accounts []acctData
 	for _, name := range acctOrder {
 		accounts = append(accounts, acctData{
-			name:    name,
+			name:     name,
 			insights: acctMap[name],
 		})
+	}
+
+	state, err := pipeline.LoadActionState(root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error loading actions.json: %v\n", err)
+		os.Exit(1)
 	}
 
 	// Set up Todoist client if token is available
@@ -53,7 +59,7 @@ func runView(args []string) {
 		tc = todoist.NewClient(token)
 	}
 
-	m := newModel(accounts, tc)
+	m := newModel(accounts, tc, root, state)
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	finalModel, err := p.Run()
 	if err != nil {

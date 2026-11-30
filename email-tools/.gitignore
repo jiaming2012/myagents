@@ -1,6 +1,6 @@
 .env
 .tokens/
 .cache/
-auth
-cleanup
-inbox
+/auth
+/cleanup
+/inbox
