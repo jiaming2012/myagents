@@ -154,7 +154,7 @@ The analyze step (both the `prepare-chunk` Go helper and the Claude Code interac
 | g | Toggle grouped/flat in All tab |
 | f | Toggle FYI visibility |
 | t | Action items view |
-| space | Toggle selection (action items) |
+| space | Toggle selection (action items). Nothing is selected when the view opens, so `u` sends only what the Operator picked |
 | a | Select/deselect all (action items) |
 | u | Upload to Todoist |
 | d | Mark done, whatever the item was; an uploaded one keeps its task id (action items; saved at once) |

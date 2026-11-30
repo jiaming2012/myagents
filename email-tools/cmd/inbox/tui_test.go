@@ -21,8 +21,8 @@ func testModel(t *testing.T) (model, string) {
 
 func TestUploadsArePersistedAndNotRepeated(t *testing.T) {
 	m, root := testModel(t)
-	if len(m.actionItems) != 3 || !m.actionItems[0].selected || m.actionItems[0].handled() {
-		t.Fatalf("fresh items: %+v", m.actionItems)
+	if len(m.actionItems) != 3 || m.actionItems[0].selected || m.actionItems[0].handled() {
+		t.Fatalf("fresh items are open and unselected: %+v", m.actionItems)
 	}
 	next, _ := m.Update(uploadResultMsg{results: []uploadResult{{idx: 0, taskID: "t1"}, {idx: 2, taskID: "t3"}}})
 	m = next.(model)
@@ -30,7 +30,7 @@ func TestUploadsArePersistedAndNotRepeated(t *testing.T) {
 		t.Errorf("after upload: %+v", m.actionItems)
 	}
 
-	// A fresh TUI over the same root sees the uploads and leaves them unselected.
+	// A fresh TUI over the same root sees the uploads; nothing is selected either way.
 	state, err := pipeline.LoadActionState(root)
 	if err != nil {
 		t.Fatal(err)
@@ -39,8 +39,11 @@ func TestUploadsArePersistedAndNotRepeated(t *testing.T) {
 		t.Errorf("saved: %+v", rec)
 	}
 	again := newModel(m.accounts, nil, root, state)
-	if again.actionItems[0].selected || !again.actionItems[1].selected || again.actionItems[2].selected {
+	if again.actionItems[0].selected || again.actionItems[1].selected || again.actionItems[2].selected {
 		t.Errorf("reloaded selection: %+v", again.actionItems)
+	}
+	if again.actionItems[0].status != pipeline.ActionUploaded || again.actionItems[1].status != pipeline.ActionOpen {
+		t.Errorf("reloaded status: %+v", again.actionItems)
 	}
 	if !again.state.NeedsAction(again.all[0]) || again.state.NeedsAction(again.all[1]) {
 		t.Error("mint still has an open item; cloud is fully handled")
@@ -80,8 +83,8 @@ func TestDXAndOSetTheStateOutright(t *testing.T) {
 
 	// o is the only way back to open, and it leaves no record.
 	press("o")
-	if m.actionItems[1].status != pipeline.ActionOpen || !m.actionItems[1].selected {
-		t.Errorf("after o: %+v", m.actionItems[1])
+	if m.actionItems[1].status != pipeline.ActionOpen || m.actionItems[1].selected {
+		t.Errorf("after o: open and unselected: %+v", m.actionItems[1])
 	}
 	state, _ = pipeline.LoadActionState(root)
 	if len(state.Items) != 0 {
