@@ -47,7 +47,7 @@ func TestUploadsArePersistedAndNotRepeated(t *testing.T) {
 	}
 }
 
-func TestDMarksDoneAndReopens(t *testing.T) {
+func TestDXAndOSetTheStateOutright(t *testing.T) {
 	m, root := testModel(t)
 	m.actionView = true
 	m.actionCursor = 1
@@ -64,12 +64,8 @@ func TestDMarksDoneAndReopens(t *testing.T) {
 		t.Error("d must save")
 	}
 	press("d")
-	if m.actionItems[1].status != pipeline.ActionOpen || !m.actionItems[1].selected {
-		t.Errorf("after second d: %+v", m.actionItems[1])
-	}
-	state, _ = pipeline.LoadActionState(root)
-	if len(state.Items) != 0 {
-		t.Errorf("reopened item must leave no record: %+v", state.Items)
+	if m.actionItems[1].status != pipeline.ActionDone {
+		t.Errorf("d again stays done, never reopens: %+v", m.actionItems[1])
 	}
 
 	// x discards: handled, so it leaves the figure, but recorded as not done.
@@ -78,11 +74,27 @@ func TestDMarksDoneAndReopens(t *testing.T) {
 		t.Errorf("after x: %+v", m.actionItems[1])
 	}
 	state, _ = pipeline.LoadActionState(root)
-	if state.StatusOf("m1", "auto renew") != pipeline.ActionDiscarded || state.NeedsAction(m.all[0]) != true {
+	if state.StatusOf("m1", "auto renew") != pipeline.ActionDiscarded || !state.NeedsAction(m.all[0]) {
 		t.Errorf("discarded is saved and distinct from done; mint still has 'pay' open: %+v", state.Items)
 	}
+
+	// o is the only way back to open, and it leaves no record.
+	press("o")
+	if m.actionItems[1].status != pipeline.ActionOpen || !m.actionItems[1].selected {
+		t.Errorf("after o: %+v", m.actionItems[1])
+	}
+	state, _ = pipeline.LoadActionState(root)
+	if len(state.Items) != 0 {
+		t.Errorf("reopened item must leave no record: %+v", state.Items)
+	}
+
+	// d on an uploaded item marks it done and keeps the task id.
+	m.actionCursor = 0
+	next, _ := m.Update(uploadResultMsg{results: []uploadResult{{idx: 0, taskID: "t1"}}})
+	m = next.(model)
 	press("d")
-	if m.actionItems[1].status != pipeline.ActionOpen {
-		t.Error("d on a discarded item reopens it")
+	state, _ = pipeline.LoadActionState(root)
+	if rec := state.Record("m1", "pay"); rec.Status != pipeline.ActionDone || rec.TodoistTaskID != "t1" {
+		t.Errorf("uploaded then done: %+v", rec)
 	}
 }

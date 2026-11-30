@@ -293,17 +293,12 @@ func (m *model) applyUploads(results []uploadResult) error {
 	return pipeline.SaveActionState(m.root, m.state)
 }
 
-// toggleStatus gives an open item the status (done or discarded), or reopens a
-// handled one, and saves.
-func (m *model) toggleStatus(idx int, status string) error {
+// setStatus gives an item the status (done, discarded or open again) whatever it
+// was, and saves. An uploaded item marked done keeps its Todoist task id.
+func (m *model) setStatus(idx int, status string) error {
 	ai := &m.actionItems[idx]
-	if ai.handled() {
-		ai.status = pipeline.ActionOpen
-		ai.selected = true
-	} else {
-		ai.status = status
-		ai.selected = false
-	}
+	ai.status = status
+	ai.selected = status == pipeline.ActionOpen
 	m.state.Mark(ai.emailID, ai.text, ai.status, "")
 	return pipeline.SaveActionState(m.root, m.state)
 }
@@ -475,18 +470,19 @@ func (m model) updateActionView(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 
-	case "d", "x":
+	case "d", "x", "o":
 		if m.actionCursor < len(m.actionItems) {
 			status, said := pipeline.ActionDone, "Marked done"
-			if msg.String() == "x" {
+			switch msg.String() {
+			case "x":
 				status, said = pipeline.ActionDiscarded, "Discarded"
+			case "o":
+				status, said = pipeline.ActionOpen, "Reopened"
 			}
-			if err := m.toggleStatus(m.actionCursor, status); err != nil {
+			if err := m.setStatus(m.actionCursor, status); err != nil {
 				m.statusMsg = fmt.Sprintf("Could not save actions.json: %v", err)
-			} else if m.actionItems[m.actionCursor].handled() {
-				m.statusMsg = said
 			} else {
-				m.statusMsg = "Reopened"
+				m.statusMsg = said
 			}
 		}
 
@@ -882,7 +878,7 @@ func (m model) renderActionHelp() string {
 		"u upload to Todoist",
 		"d done",
 		"x discard",
-		"d/x again reopens",
+		"o reopen",
 		"esc back",
 	}
 	return helpStyle.Render("  " + strings.Join(parts, "  |  "))
