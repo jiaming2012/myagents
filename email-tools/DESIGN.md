@@ -155,6 +155,11 @@ The analyze step (both the `prepare-chunk` Go helper and the Claude Code interac
 | f | Toggle FYI visibility |
 | t | Action items view |
 | space | Toggle selection (action items). Nothing is selected when the view opens, so `u` sends only what the Operator picked |
+
+An item on an email the analysis filed as fyi is tagged `[FYI]` in the action items
+view, and the header says how many open items are on fyi emails. Those items are
+never in the Clearspan figure, which counts emails marked urgent or action_needed
+with an open item; the tag is why the view's open count and the figure differ.
 | a | Select/deselect all (action items) |
 | u | Upload to Todoist |
 | d | Mark done, whatever the item was; an uploaded one keeps its task id (action items; saved at once) |

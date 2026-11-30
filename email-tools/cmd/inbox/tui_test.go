@@ -14,6 +14,7 @@ func testModel(t *testing.T) (model, string) {
 	accounts := []acctData{{name: "Finance", insights: []pipeline.EmailInsight{
 		{EmailID: "m1", Subject: "mint", Urgency: "action_needed", ActionItems: []string{"pay", "auto renew"}},
 		{EmailID: "m2", Subject: "cloud", Urgency: "urgent", ActionItems: []string{"fix card"}},
+		{EmailID: "m3", Subject: "pricing", Urgency: "fyi", ActionItems: []string{"read the pricing page"}},
 	}}}
 	state, _ := pipeline.LoadActionState(root)
 	return newModel(accounts, nil, root, state), root
@@ -21,8 +22,11 @@ func testModel(t *testing.T) (model, string) {
 
 func TestUploadsArePersistedAndNotRepeated(t *testing.T) {
 	m, root := testModel(t)
-	if len(m.actionItems) != 3 || m.actionItems[0].selected || m.actionItems[0].handled() {
+	if len(m.actionItems) != 4 || m.actionItems[0].selected || m.actionItems[0].handled() {
 		t.Fatalf("fresh items are open and unselected: %+v", m.actionItems)
+	}
+	if m.actionItems[3].urgency != "fyi" || m.actionItems[0].urgency != "action_needed" {
+		t.Errorf("items carry their email's urgency: %+v", m.actionItems)
 	}
 	next, _ := m.Update(uploadResultMsg{results: []uploadResult{{idx: 0, taskID: "t1"}, {idx: 2, taskID: "t3"}}})
 	m = next.(model)

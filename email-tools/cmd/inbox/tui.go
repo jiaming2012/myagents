@@ -55,6 +55,7 @@ type actionItem struct {
 	subject  string
 	from     string
 	topic    string
+	urgency  string // the email's urgency; an item on an fyi email is never in Clearspan's figure
 	selected bool
 	status   string // pipeline.ActionOpen, ActionUploaded, ActionDone or ActionDiscarded
 }
@@ -131,6 +132,7 @@ func (m *model) buildActionItems() {
 				subject:  ins.Subject,
 				from:     ins.From,
 				topic:    ins.Topic,
+				urgency:  ins.Urgency,
 				selected: false, // the Operator picks what to upload; nothing is picked for them
 				status:   rec.Status,
 			})
@@ -770,17 +772,24 @@ func (m model) viewActionItems() string {
 	var b strings.Builder
 
 	// Header with counts
-	selected, open := 0, 0
+	selected, open, openFYI := 0, 0, 0
 	for _, ai := range m.actionItems {
 		if ai.handled() {
 			continue
 		}
 		open++
+		if ai.urgency == "fyi" {
+			openFYI++
+		}
 		if ai.selected {
 			selected++
 		}
 	}
-	b.WriteString(activeTab.Render(fmt.Sprintf("=== Action Items (%d selected / %d open / %d total) ===", selected, open, len(m.actionItems))))
+	header := fmt.Sprintf("=== Action Items (%d selected / %d open / %d total) ===", selected, open, len(m.actionItems))
+	if openFYI > 0 {
+		header = fmt.Sprintf("=== Action Items (%d selected / %d open, %d of them on fyi emails / %d total) ===", selected, open, openFYI, len(m.actionItems))
+	}
+	b.WriteString(activeTab.Render(header))
 	b.WriteString("\n\n")
 
 	// List
@@ -829,6 +838,9 @@ func (m model) viewActionItems() string {
 			b.WriteString(fmt.Sprintf("%s%s %s\n", cursor, check, text))
 		}
 		meta := fmt.Sprintf("      %s — %s", dimStyle.Render(ai.topic), fromStyle.Render(ai.from))
+		if ai.urgency == "fyi" {
+			meta = fmt.Sprintf("      %s %s — %s", fyiStyle.Render("[FYI]"), dimStyle.Render(ai.topic), fromStyle.Render(ai.from))
+		}
 		if ai.handled() {
 			meta += dimStyle.Render(" — " + ai.status)
 		}
