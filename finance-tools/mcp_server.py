@@ -25,6 +25,11 @@ directory. Secrets, the Monarch session and the caches live in DATA_DIR
 
 Monarch and Zoho are asked at most once per CACHE_TTL_MINUTES (30), five when the
 last attempt failed, so Clearspan's five-minute polling never becomes a login storm.
+
+The balances entry also carries the ledger (ledger.py): the last 45 days of postings on
+every funding account, from the same source as its balance, so `payment_forecast` can say
+which scheduled draws already posted and which are overdue. Shadow mode for now: the
+figures and severities do not use it yet (docs/posted-payments-proposal.md).
 """
 from __future__ import annotations
 
@@ -193,13 +198,28 @@ async def _sync_status(fresh: bool = False) -> dict:
 
 
 async def _balances() -> dict:
-    """Monarch and Zoho balances, cached; the Zoho status rides along."""
+    """Monarch and Zoho balances plus the ledger of recent postings on the funding
+    accounts, cached together under one computed_at so balance and postings always
+    come from the same snapshot (ledger.py's invariant). The Zoho status rides along."""
     async def fetch():
-        from coverage_report import fetch_monarch_balances
-        from zoho_balances import fetch_with_status
+        from coverage_report import fetch_monarch_balances, load_payments_yaml
+        from ledger import build_ledger
+        from monarch_client import get_monarch_client
+        from sync_status import fetch_zoho_accounts
+        from zoho_balances import balances_from_accounts
         monarch = await fetch_monarch_balances()
-        zoho, zoho_status = await asyncio.to_thread(fetch_with_status)
-        return {"monarch": monarch, "zoho": zoho, "zoho_status": zoho_status}
+        zoho_accounts, zoho_status = None, "ok"
+        try:
+            zoho_accounts = await asyncio.to_thread(fetch_zoho_accounts)
+            zoho = balances_from_accounts(zoho_accounts)
+        except Exception as e:  # noqa: BLE001 - an outage is reported as "unknown", never $0
+            zoho, zoho_status = {}, f"{type(e).__name__}: {str(e)[:160]}"
+        try:
+            mm = await get_monarch_client()
+        except Exception:  # noqa: BLE001
+            mm = None
+        ledger = await build_ledger(load_payments_yaml(), zoho_accounts, mm)
+        return {"monarch": monarch, "zoho": zoho, "zoho_status": zoho_status, "ledger": ledger}
     return await cached("balances", fetch)
 
 
@@ -209,7 +229,8 @@ def _forecast(balances: dict | None, days: int) -> dict:
     config = load_payments_yaml()
     monarch = (balances or {}).get("monarch") or {}
     zoho = (balances or {}).get("zoho") or {}
-    return build_forecast(config, monarch, zoho, days=days, warn_missing=False)
+    ledger = (balances or {}).get("ledger")
+    return build_forecast(config, monarch, zoho, days=days, warn_missing=False, ledger=ledger)
 
 
 async def _books(sync_value: dict | None, now: datetime) -> tuple[dict | None, dict]:
@@ -317,8 +338,11 @@ async def sync_status(fresh: bool = False) -> str:
 @server.tool(description="The payment forecast: each bank account's current balance, its scheduled "
              "draws in the next `days` days (1-365, default 30), its projected balance and severity "
              "(ok, warning below min_balance, error below zero, unknown when the balance could not "
-             "be fetched), plus card charges and totals. The same as `task finance:forecast`. "
-             "Balances are cached 30 minutes.", annotations=READ_ONLY, structured_output=False)
+             "be fetched), plus card charges and totals. Each scheduled draw carries a ledger "
+             "status (expected / posted with the settling posting / overdue) and `recent` lists "
+             "the last 45 days of scheduled draws with what posted; shadow mode, so projected "
+             "balances still subtract posted draws. The same as `task finance:forecast`. "
+             "Balances and ledger are cached 30 minutes.", annotations=READ_ONLY, structured_output=False)
 async def payment_forecast(days: int = 30) -> str:
     if not 1 <= days <= 365:
         raise ValueError("days must be between 1 and 365")

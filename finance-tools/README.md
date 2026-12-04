@@ -147,6 +147,16 @@ Conventions the forecast relies on (all in `payments.yaml`):
   from a dead card feed shows `[card bal. STALE Nd]`. An account no source can
   vouch for (e.g. a BoA account that is in neither Monarch nor Zoho Books) is
   `UNKNOWN`, not `$0.00`.
+- **The ledger says what already posted (shadow mode).** `ledger.py` reads the
+  last 45 days of postings on every funding account from the same source as its
+  balance (Zoho Books or Monarch) and marks each scheduled draw `[posted Dec 03
+  $55.96]`, `[OVERDUE: no posting]` or `[nothing due]`; a **Recently scheduled**
+  table lists the last 45 days of draws with what posted. An optional
+  `posting_match` regex on a payment entry pins the match to the funding
+  account's real line (e.g. `"BUSINESS CARD Bill Payment"`). For now the
+  running balance still subtracts a posted draw: the switch that changes the
+  figure waits on a cycle of comparison (`docs/posted-payments-proposal.md`).
+  `task finance:ledger` prints the ledger; `-- --no-ledger` skips it.
 
 ## What's Due (no logins)
 
@@ -367,7 +377,7 @@ this directory. `task mcp` runs it by hand; `task mcp:test` runs its unit tests.
 
 | Tool | What it does | Read-only |
 |------|--------------|-----------|
-| `key_indicators` | `sync_errors`: findings of severity error from `sync_status`; `days_to_shortfall`: days until the forecast first takes a bank account below zero, 30 when it never does in the horizon; the books' backlog (`docs/books-indicators-proposal.md`): `oldest_unbooked_days`, `unmatched_merchants`, `unreconciled_months`, `toast_export_age_days` | — |
+| `key_indicators` | `sync_errors`: findings of severity error from `sync_status`; `days_to_shortfall`: days until the forecast first takes a bank account below zero, 30 when it never does in the horizon (shadow mode: a draw the ledger shows as posted is still subtracted, see `docs/posted-payments-proposal.md`); the books' backlog (`docs/books-indicators-proposal.md`): `oldest_unbooked_days`, `unmatched_merchants`, `unreconciled_months`, `toast_export_age_days` | — |
 | `books_status` | The breakdown behind the books figures per live Zoho account: uncategorized lines sorted into their remedy (toast / unmatched / agent), oldest line, book vs feed balance, months without a reconciliation record, Toast export coverage | yes |
 | `sync_status` | `task sync-status -- --json`, with `fresh` to re-query | yes |
 | `payment_forecast` | `task forecast` as data, for 1–365 days | yes |

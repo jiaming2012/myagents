@@ -41,10 +41,6 @@ except ImportError as e:
           file=sys.stderr)
     sys.exit(1)
 
-try:
-    from zoho_balances import fetch_with_status as fetch_zoho_with_status
-except ImportError:
-    fetch_zoho_with_status = None
 
 try:
     from alert_email import (
@@ -226,7 +222,53 @@ def _find_credit_card_for_payment(payment, accounts):
     return None
 
 
-def build_forecast(config, monarch_balances, zoho_balances, days=30, warn_missing=True):
+def annotate_occurrences(acct_id, acct_name, acct_payments, account_payments, ledger, today,
+                         amount_for=None, lookback=None):
+    """Give every scheduled occurrence on one funding account its ledger status.
+
+    Occurrences in the horizon (`account_payments`) are annotated in place with
+    `status` and `posted`. Occurrences of the same payments in the last `lookback`
+    days (default ledger.LOOKBACK_DAYS, before today) are returned as "recent" rows so
+    a draw that already happened, or one that is overdue, is visible. Each posting
+    settles at most one occurrence, oldest first.
+    """
+    from ledger import LOOKBACK_DAYS, postings_for, recognize, status_for
+    lookback = lookback or LOOKBACK_DAYS
+    pool = postings_for(ledger, acct_id)
+    if acct_id not in (ledger.get("postings") or {}):
+        return []  # no ledger for this account: statuses stay None (old behaviour)
+    start = datetime.combine(today - timedelta(days=lookback), datetime.min.time())
+    today_dt = datetime.combine(today, datetime.min.time())
+    by_name = {p["name"]: p for p in acct_payments}
+
+    rows = []
+    for p in acct_payments:
+        amount = amount_for(p) if amount_for else p.get("amount", 0.0)
+        for d in get_payment_dates_in_horizon(p["day_of_month"], lookback, start=start):
+            if d >= today_dt:
+                continue
+            rows.append({"name": p["name"], "amount": amount, "due_date": d,
+                         "funding_account": acct_id, "account_name": acct_name,
+                         "status": None, "posted": None})
+    # oldest first across recent + horizon, so each posting settles the earliest claimant
+    for occ in sorted(rows + account_payments, key=lambda x: x["due_date"]):
+        payment = by_name.get(occ["name"])
+        if payment is None:
+            continue
+        # A $0 draw has nothing to recognize, except a `full` autopay: its card balance
+        # reads $0 precisely because it was paid, so the text alone has to find the draw.
+        hit = None
+        if abs(occ.get("amount") or 0.0) >= 0.005 or payment.get("autopay_type") == "full":
+            hit = recognize(payment, occ["due_date"], pool, expected=occ.get("amount"))
+        if hit is not None:
+            pool = [q for q in pool if q is not hit]
+        occ["status"] = status_for(occ["due_date"], hit, today, expected=occ.get("amount"))
+        occ["posted"] = hit
+    return rows
+
+
+def build_forecast(config, monarch_balances, zoho_balances, days=30, warn_missing=True,
+                   ledger=None, today=None):
     """Build the complete forecast: per-account projected balances after deducting scheduled payments.
 
     Args:
@@ -234,6 +276,13 @@ def build_forecast(config, monarch_balances, zoho_balances, days=30, warn_missin
         monarch_balances: Dict from fetch_monarch_balances().
         zoho_balances: Dict from zoho_balances.fetch_zoho_balances().
         days: Forecast horizon in days (default 30).
+        ledger: ledger.build_ledger() output, or None. With a ledger every scheduled
+            occurrence carries a `status` ("expected" | "posted" | "overdue") and, when
+            posted, the posting that settled it; the last LOOKBACK days of occurrences
+            are listed under "recent". SHADOW MODE: the running balance, the totals and
+            the severities still subtract every occurrence in the horizon, posted or
+            not, until the shadow comparison signs off (docs/posted-payments-proposal.md).
+        today: date, for tests (default: today).
 
     Returns:
         Dict with structure:
@@ -243,20 +292,29 @@ def build_forecast(config, monarch_balances, zoho_balances, days=30, warn_missin
                         "id": str,
                         "name": str,
                         "current_balance": float,
-                        "balance_source": str,
-                        "payments": [{"name": str, "amount": float, "due_date": datetime}],
+                        "balance_source": "zoho" | "monarch" | "unknown",
+                        "balance_as_of": str | None, "stale_days": int | None, "stale": bool,
+                        "payments": [{"name": str, "amount": float, "due_date": datetime,
+                                      "amount_stale_days": int | None,
+                                      "status": str | None, "posted": posting | None}],
                         "projected_balance": float,
                         "min_balance": float,
-                        "severity": "ok" | "warning" | "error",
+                        "severity": "ok" | "warning" | "error" | "unknown",
                     }
                 ],
+                "card_charges": [{"name", "amount", "due_date", "card_id", "card_name"}],
+                "recent": [{"name", "amount", "due_date", "funding_account", "account_name",
+                            "status", "posted"}],   # only with a ledger
+                "ledger": {"as_of": str, "since": str, "sources": {source: status}} | None,
                 "summary": {
                     "total_outgoing": float,
                     "total_available": float,
                     "net_position": float,
+                    "total_card_charges": float,
                 }
             }
     """
+    today = today or datetime.now().date()
     accounts_by_id = {a["id"]: a for a in config.get("accounts", [])}
     payments = config.get("payments", [])
     all_accounts = config.get("accounts", [])
@@ -270,6 +328,7 @@ def build_forecast(config, monarch_balances, zoho_balances, days=30, warn_missin
 
     forecast_accounts = []
     card_charges = []
+    recent = []
     total_outgoing = 0.0
     total_available = 0.0
     total_card_charges = 0.0
@@ -312,6 +371,7 @@ def build_forecast(config, monarch_balances, zoho_balances, days=30, warn_missin
 
         # Compute upcoming payment amounts and dates
         account_payments = []
+        _amount_by_name = {}
         for p in acct_payments:
             dates = get_payment_dates_in_horizon(p["day_of_month"], days)
             credit_account = _find_credit_card_for_payment(p, all_accounts)
@@ -325,18 +385,25 @@ def build_forecast(config, monarch_balances, zoho_balances, days=30, warn_missin
                 age = _balance_age_days(card_as_of)
                 if age is not None and age > MONARCH_STALE_DAYS:
                     amount_stale_days = age
+            _amount_by_name[p["name"]] = amount
             for d in dates:
                 account_payments.append({
                     "name": p["name"],
                     "amount": amount,
                     "due_date": d,
                     "amount_stale_days": amount_stale_days,
+                    "status": None,
+                    "posted": None,
                 })
 
         # Sort by due date
         account_payments.sort(key=lambda x: x["due_date"])
 
-        # Projected balance
+        # What the ledger says about each occurrence (shadow: the walk below ignores it)
+        if ledger is not None:
+            recent += annotate_occurrences(acct_id, account.get("name", acct_id), acct_payments,
+                                           account_payments, ledger, today,
+                                           amount_for=lambda p: _amount_by_name.get(p["name"]))
         total_payments = sum(ap["amount"] for ap in account_payments)
         projected_balance = current_balance - total_payments
 
@@ -374,10 +441,14 @@ def build_forecast(config, monarch_balances, zoho_balances, days=30, warn_missin
         })
 
     card_charges.sort(key=lambda x: x["due_date"])
+    recent.sort(key=lambda x: x["due_date"])
 
     return {
         "accounts": forecast_accounts,
         "card_charges": card_charges,
+        "recent": recent,
+        "ledger": ({"as_of": ledger.get("as_of"), "since": ledger.get("since"),
+                    "sources": ledger.get("sources", {})} if ledger is not None else None),
         "summary": {
             "total_outgoing": total_outgoing,
             "total_available": total_available,
@@ -405,6 +476,54 @@ def _amount_note(payment):
     if age is None:
         return ""
     return f" {Color.YELLOW}[card bal. STALE {age}d]{Color.RESET}"
+
+
+def status_note(p):
+    """' [posted Dec 03 $55.96]' / ' [OVERDUE]' from the ledger; '' without one.
+    Shadow mode: a posted draw is still in the running balance (see build_forecast)."""
+    status = p.get("status")
+    if status == "posted" and p.get("posted"):
+        hit = p["posted"]
+        when = datetime.fromisoformat(str(hit["date"])[:10]).strftime("%b %d")
+        return f" {Color.GREEN}[posted {when} ${abs(hit['amount']):,.2f}]{Color.RESET}"
+    if status == "overdue":
+        return f" {Color.BOLD_RED}[OVERDUE: no posting]{Color.RESET}"
+    if status == "nothing_due":
+        return " [nothing due]"
+    return ""
+
+
+def print_recent(forecast):
+    """Occurrences scheduled in the lookback window before today, with what the ledger
+    found for each: the draws that already happened and the ones that did not."""
+    rows = forecast.get("recent") or []
+    if not rows and not forecast.get("ledger"):
+        return
+    led = forecast.get("ledger") or {}
+    print(f"\n  {Color.BOLD}Recently scheduled (ledger as of {str(led.get('as_of', ''))[:10]}, "
+          f"since {led.get('since', '')}){Color.RESET}")
+    bad = {k: v for k, v in (led.get("sources") or {}).items() if v != "ok"}
+    if bad:
+        print(f"  {Color.YELLOW}ledger unavailable: {bad}{Color.RESET}")
+    if not rows:
+        print("  nothing scheduled in the window.")
+        return
+    table_data = []
+    for r in rows:
+        status = r.get("status") or "-"
+        detail = ""
+        if r.get("posted"):
+            hit = r["posted"]
+            detail = f"{hit['date']} ${abs(hit['amount']):,.2f}  {(hit.get('payee') or hit.get('description') or '')[:40]}"
+            status = f"{Color.GREEN}posted{Color.RESET}"
+        elif status == "overdue":
+            status = f"{Color.BOLD_RED}OVERDUE{Color.RESET}"
+        elif status == "nothing_due":
+            status = "nothing due"
+        table_data.append([r["due_date"].strftime("%b %d"), r["name"], f"${r['amount']:,.2f}",
+                           r["account_name"], status, detail])
+    print(tabulate_fn(table_data, headers=["Sched.", "Payment", "Expected", "Funding Account", "Ledger", "Posting"],
+                      tablefmt="simple", stralign="left", numalign="right"))
 
 
 def balance_label(acct):
@@ -444,7 +563,7 @@ def print_grouped_view(forecast, days):
                     p["due_date"].strftime("%b %d"),
                     p["name"],
                     f"${p['amount']:,.2f}",
-                    _amount_note(p),
+                    _amount_note(p) + status_note(p),
                 ])
             print(tabulate_fn(table_data, headers=["Date", "Payment", "Amount", ""],
                               tablefmt="simple", stralign="left", numalign="right"))
@@ -467,6 +586,7 @@ def print_grouped_view(forecast, days):
             print(f"  {'─' * 60}")
 
     print_card_charges(forecast)
+    print_recent(forecast)
 
 
 def print_card_charges(forecast):
@@ -526,6 +646,8 @@ def print_timeline_view(forecast, days):
                 "name": p["name"],
                 "amount": p["amount"],
                 "amount_stale_days": p.get("amount_stale_days"),
+                "status": p.get("status"),
+                "posted": p.get("posted"),
                 "account_name": acct["name"],
                 "account_id": acct["id"],
             })
@@ -563,7 +685,7 @@ def print_timeline_view(forecast, days):
         table_data.append([
             p["due_date"].strftime("%b %d"),
             p["name"],
-            f"${p['amount']:,.2f}" + _amount_note(p),
+            f"${p['amount']:,.2f}" + _amount_note(p) + status_note(p),
             p["account_name"],
             rb_str,
         ])
@@ -575,6 +697,7 @@ def print_timeline_view(forecast, days):
 
     print_funding_check(forecast, days)
     print_card_charges(forecast)
+    print_recent(forecast)
 
 
 def print_summary(forecast):
@@ -642,6 +765,10 @@ async def main():
         help="Export email as forecast_preview.html instead of sending"
     )
     parser.add_argument(
+        "--no-ledger", action="store_true",
+        help="Skip the ledger (recent postings per funding account): no posted/overdue statuses"
+    )
+    parser.add_argument(
         "--no-balances", action="store_true",
         help="Skip Monarch/Zoho Books entirely: list the scheduled payments with every balance "
              "treated as $0 (deterministic; use when a login is broken)"
@@ -686,7 +813,7 @@ async def main():
         print("Balances skipped (--no-balances): every starting balance is $0, so projected "
               "balances and shortfall flags below are NOT meaningful. The payment list and dates are.",
               file=sys.stderr)
-        monarch_balances, zoho_balances = {}, {}
+        monarch_balances, zoho_balances, ledger = {}, {}, None
     else:
         print("Fetching balances...", end=" ", flush=True)
         try:
@@ -696,14 +823,35 @@ async def main():
             print("Re-run with --no-balances to see the payment schedule without balances.",
                   file=sys.stderr)
             sys.exit(EXIT_ERROR)
-        zoho_balances, zoho_status = fetch_zoho_with_status() if fetch_zoho_with_status else ({}, "zoho_balances module missing")
+        # One /bankaccounts call feeds both the Zoho balances and the ledger (same snapshot)
+        zoho_accounts, zoho_status = None, "ok"
+        try:
+            from sync_status import fetch_zoho_accounts
+            from zoho_balances import balances_from_accounts
+            zoho_accounts = fetch_zoho_accounts()
+            zoho_balances = balances_from_accounts(zoho_accounts)
+        except Exception as e:  # noqa: BLE001 - an outage means "unknown", never $0
+            zoho_balances, zoho_status = {}, f"{type(e).__name__}: {str(e)[:160]}"
         if zoho_status != "ok":
             print(f"\nWarning: Zoho Books unavailable ({zoho_status}); business balances are unknown", file=sys.stderr)
+        ledger = None
+        if not args.no_ledger:
+            print("ledger...", end=" ", flush=True)
+            from ledger import build_ledger
+            from monarch_client import get_monarch_client
+            try:
+                mm = await get_monarch_client()
+            except Exception:  # noqa: BLE001
+                mm = None
+            ledger = await build_ledger(config, zoho_accounts, mm)
+            for src, status in ledger.get("sources", {}).items():
+                if status != "ok":
+                    print(f"\nWarning: ledger from {src} unavailable ({status})", file=sys.stderr)
         print("")
 
     # Build forecast
     forecast = build_forecast(config, monarch_balances, zoho_balances, days=args.days,
-                              warn_missing=not args.no_balances)
+                              warn_missing=not args.no_balances, ledger=ledger)
 
     # Display output
     if args.timeline:
