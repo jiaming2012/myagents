@@ -45,6 +45,17 @@ those decisions land in `reschedules.json` as `new_due` and
 `add_labels` records — project moves still happen manually in the
 Todoist UI for now.
 
+**Clearspan Source.** `productivity-tools/mcp_server.py` serves the To Do
+agent's Dashboard to Clearspan (`~/projects/clearspan`, its ADR 0005): an MCP
+server over stdio whose `key_indicators` are, all in tasks, `open_tasks`,
+`inbox` (Todoist's Inbox project; any other inbox-flagged or inbox-named
+project reports as `inbox_<slug>`), `due_today`, `due_this_week` (today
+through Sunday) and `overdue_tasks`, plus a read-only `tasks(scope, limit)`
+tool listing what is behind each. Register it with the venv's python written
+out in full, arguments `mcp_server.py`, and the `productivity-tools`
+directory; `task productivity:mcp:test` runs its unit tests. It reads
+Todoist through `cmd/todoist/main.py`'s client and writes nothing.
+
 **iCloud Calendar (events sync from iOS via iCloud)**
 
 | Task | What it does |

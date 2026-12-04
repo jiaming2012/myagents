@@ -42,6 +42,18 @@ tasks:
     cmds:
       - "{{.PY}} cmd/todoist/main.py pull"
 
+  mcp:
+    desc: "Serve the To Do agent's Dashboard as a Clearspan Source over stdio (MCP): open tasks, each inbox, due today, due this week, overdue; Clearspan starts this itself, run it by hand only to try it"
+    deps: [_check-venv]
+    cmds:
+      - "{{.PY}} mcp_server.py"
+
+  mcp:test:
+    desc: Unit tests for the Clearspan Source (no network)
+    deps: [_check-venv]
+    cmds:
+      - "{{.PY}} -m pytest tests/test_mcp_server.py -q"
+
   todoist:analyze:morning:
     desc: Claude briefing on today and tomorrow tasks from snapshot.json
     cmds:
