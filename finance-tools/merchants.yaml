@@ -48,7 +48,7 @@ merchants:
   - {pattern: "Trader Joe",           account: "5000"}
   - {pattern: "Instacart",            account: "5000"}   # small top-up ingredient deliveries
   - {pattern: "HomeGoods",            account: "6350"}   # Supplies
-  - {pattern: "The Restaurant Store", account: "5200"}   # COGS - Supplies
+  - {pattern: "The Restaurant Store", account: "5000"}   # Cost of Goods Sold (operator 2026-12-04: COGS like Restaurant Depot; was 5200 Supplies)
   - {pattern: "Restaurantsupply",     account: "5200"}
   - {pattern: "Thompson",             account: "6430"}   # ThompsonGas propane -> Utilities (review: could be COGS)
 
@@ -201,8 +201,8 @@ boa_merchants:
   - {pattern: "Angel Mechanic",           account: "6440"}   # Vehicle Expense (Ram 2018 maintenance, Zelle)
   - {pattern: "VERIZON WIRELESS",         account: "6390"}   # Telephone and Internet
   - {pattern: "Verizon",                  account: "6390"}   # Telephone and Internet (feed payee form; a 3.92 credit on 1778, 2026-11)
-  - {pattern: "B.K. Miller",              account: "5000"}   # Cost of Goods Sold: meats (Wells Signify 4637, first charge 2026-11)
-  - {pattern: "Restaurantstore",          account: "5200"}   # COGS - Supplies: The Restaurant Store by its card descriptor (Wells 4637)
+  - {pattern: "B.K. Miller",              account: "5000"}   # Cost of Goods Sold: meats (Wells Signify 4637, first charge 2026-11; operator 2026-12-04)
+  - {pattern: "Restaurantstore",          account: "5000"}   # Cost of Goods Sold: The Restaurant Store by its card descriptor (Wells 4637; operator 2026-12-04: COGS like Restaurant Depot)
   - {pattern: "PROG CASUALTY",            account: "6210"}   # Progressive by its ACH descriptor (bank rules see only the description)
   - {pattern: "GOOGLE *Worksp",           account: "6340"}   # Google Workspace by its card descriptor
   # --- operator answers 2026-10-17 ---
