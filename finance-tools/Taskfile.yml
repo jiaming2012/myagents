@@ -16,6 +16,16 @@ tasks:
     cmds:
       - python -m pytest tests/test_mcp_server.py -q
 
+  mcp:monarch:
+    desc: "Serve the Monarch Dashboard as a second Clearspan Source over stdio (MCP): uncategorized transactions, hours since the last sync, unsynced accounts; Clearspan starts this itself"
+    cmds:
+      - python monarch_server.py
+
+  mcp:monarch:test:
+    desc: Unit tests for the Monarch Source (no network)
+    cmds:
+      - python -m pytest tests/test_monarch_server.py -q
+
   sync-status:
     desc: "Which Monarch connections / Zoho bank feeds are disconnected or stale (cached 30 min; -- --fresh to re-query)"
     cmds:

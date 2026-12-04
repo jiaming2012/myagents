@@ -140,16 +140,16 @@ def _day(d) -> str:
 # --- the cache -----------------------------------------------------------------------
 
 
-def _load_cache() -> dict:
+def _load_cache(path: Path | None = None) -> dict:
     try:
-        return json.loads(CACHE_FILE.read_text())
+        return json.loads((path or CACHE_FILE).read_text())
     except (OSError, ValueError):
         return {}
 
 
-def _save_cache(cache: dict) -> None:
+def _save_cache(cache: dict, path: Path | None = None) -> None:
     try:
-        CACHE_FILE.write_text(json.dumps(cache, indent=1, default=str))
+        (path or CACHE_FILE).write_text(json.dumps(cache, indent=1, default=str))
     except OSError:
         pass
 
@@ -167,13 +167,14 @@ def cache_fresh(entry: dict | None, now: datetime, ttl_minutes: int = CACHE_TTL_
 
 
 async def cached(key: str, compute, now: datetime | None = None, timeout: float = SOURCE_TIMEOUT_SECONDS,
-                 force: bool = False) -> dict:
+                 force: bool = False, path: Path | None = None) -> dict:
     """{"computed_at", "value", "error"}: the cached entry while fresh, else a fresh
     computation, which is stored. An exception, or no answer within `timeout` seconds,
     is stored as the entry's error. `force` recomputes even a fresh entry (the caller
-    has seen that the entry no longer answers the question, e.g. a changed signature)."""
+    has seen that the entry no longer answers the question, e.g. a changed signature).
+    `path` is another Source's cache file (monarch_server.py); the default is this one's."""
     now = now or datetime.now(timezone.utc)
-    cache = _load_cache()
+    cache = _load_cache(path)
     entry = cache.get(key)
     if not force and cache_fresh(entry, now):
         return entry
@@ -185,7 +186,7 @@ async def cached(key: str, compute, now: datetime | None = None, timeout: float 
     except Exception as e:  # noqa: BLE001 - an outage is a figure left out, never a crash
         entry = {"computed_at": now.isoformat(), "value": None, "error": f"{type(e).__name__}: {str(e)[:200]}"}
     cache[key] = entry
-    _save_cache(cache)
+    _save_cache(cache, path)
     return entry
 
 
