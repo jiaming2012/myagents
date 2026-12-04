@@ -17,7 +17,7 @@ tasks:
       - python -m pytest tests/test_mcp_server.py -q
 
   mcp:monarch:
-    desc: "Serve the Monarch Dashboard as a second Clearspan Source over stdio (MCP): uncategorized transactions, hours since the last sync, unsynced accounts; Clearspan starts this itself"
+    desc: "Serve the Monarch Dashboard as a second Clearspan Source over stdio (MCP): uncategorized and needs-review transactions, hours since the last sync, unsynced accounts; Clearspan starts this itself"
     cmds:
       - python monarch_server.py
 

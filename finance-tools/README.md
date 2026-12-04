@@ -408,9 +408,10 @@ question: is Monarch Money in good order? Register it with command `python`, arg
 
 | Tool | What it does | Read-only |
 |------|--------------|-----------|
-| `key_indicators` | `uncategorized_transactions`: transactions in Monarch's own Uncategorized category, all time, as the app's filter counts them; `hours_since_sync`: hours since the newest sync on any live linked account, whose `as_of` is that sync, so Clearspan's Run Limit judges the sync itself; `unsynced_accounts`: live linked accounts disconnected, needing re-authentication, or not synced in 24 hours | — |
+| `key_indicators` | `uncategorized_transactions`: transactions in Monarch's own Uncategorized category, all time, as the app's filter counts them; `needs_review_transactions`: transactions Monarch flags needs-review in the last 365 days, the queue behind the app's "Let's review some transactions" banner (a different set from the category: the API has no filter for the flag, so the count walks the window 500 at a time); `hours_since_sync`: hours since the newest sync on any live linked account, whose `as_of` is that sync, so Clearspan's Run Limit judges the sync itself; `unsynced_accounts`: live linked accounts disconnected, needing re-authentication, or not synced in 24 hours | — |
 | `unsynced_accounts` | The accounts behind that figure, oldest sync first, each with its reason, last sync and the fix | yes |
 | `uncategorized_transactions` | The newest 1–100 uncategorized transactions with the category's total | yes |
+| `needs_review_transactions` | The newest 1–100 needs-review transactions of the last 365 days with the window's total | yes |
 
 Live means not parked: manual, hidden, deactivated and sync-disabled accounts are left
 out, `sync_status`'s reading. The account list is the one `sync_status` caches for 30
