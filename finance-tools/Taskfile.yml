@@ -433,3 +433,18 @@ tasks:
     desc: Run integration tests (requires valid .env credentials)
     cmds:
       - python -m pytest test_integration.py -v
+
+  test:all:
+    desc: "Every unit test in the repo (no network): test_forecast.py + tests/"
+    cmds:
+      - python -m pytest test_forecast.py tests/ -q
+
+  ledger:
+    desc: "The ledger: last 45 days of postings on every funding account, from the same source as its balance (-- --json; -- --no-monarch)"
+    cmds:
+      - python ledger.py {{.CLI_ARGS}}
+
+  ledger:test:
+    desc: "Unit tests for the ledger and the forecast's shadow statuses (no network)"
+    cmds:
+      - python -m pytest tests/test_ledger.py -q

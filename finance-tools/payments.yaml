@@ -563,6 +563,10 @@ accounts:
 #   autopay_type:     full | min | null
 #   category:         personal | business
 #   zoho_match:       title prefix in Zoho Calendar (for automated matching)
+#   posting_match:    optional regex (case-insensitive) that the posting's payee + description
+#                     must match for the ledger to count this payment as posted (ledger.py).
+#                     Without it a distinctive word of the name has to appear in the posting.
+#                     Take it from the funding account's actual line, e.g. "BUSINESS CARD Bill Payment".
 #
 # Dates and amounts below were reconciled against 120 days of Monarch history
 # for Recurring ACH 4354 on 2026-10-17 (Jun 20 - Oct 16, 2026).
@@ -609,6 +613,7 @@ payments:
     autopay_type: null
     category: business
     zoho_match: "Rent"
+    posting_match: "COMMERCE MANAGEMENT"
     notes: "Business location rent. Bills sheet: 'Rent | Business | 1,000 | BoA-1778'; Zoho Books posts it as Commerce Management from Mercury 5396 on the 1st, so 5396 is the funding account (2026-10-18)."
 
   - name: "Rent (Akelius)"
@@ -640,6 +645,7 @@ payments:
     autopay_type: min
     category: business
     zoho_match: "Chase"
+    posting_match: "CHASE CREDIT CRD"
     notes: "Was 'Chase Credit Card' $156 from 4354. Bills sheet: Chase Ink 7667 min 164, due the 8th, business-card autopay deducts from BoA; owner confirmed BoA 1778 as the funding account 2026-10-18. Explains why no Chase debit ever hit 4354. Update the Zoho calendar event's account."
 
   - name: "BoA CORP 2119 (min)"
@@ -651,7 +657,8 @@ payments:
     autopay_type: min
     category: business
     zoho_match: null
-    notes: "Added 2026-10-18 from the Bills sheet C.C. tab (business cards autopay min from BoA). Amount is the last known minimum; BoA 1778 has no feed to confirm."
+    posting_match: "BUSINESS CARD Bill Payment"
+    notes: "Added 2026-10-18 from the Bills sheet C.C. tab (business cards autopay min from BoA). Amount is the last known minimum. Ledger 2026-12-04: the draw lands on 1778 as 'BANK OF AMERICA BUSINESS CARD Bill Payment' on the 2nd/3rd (Oct 2 193.58, Nov 2 55.49, Dec 3 55.96 per the BoA app); the card's due date is the 7th. Day/amount to be corrected from observations once the shadow period signs off."
 
   - name: "Sling"
     amount: 10.00
@@ -691,6 +698,7 @@ payments:
     autopay_type: min
     category: personal
     zoho_match: null
+    posting_match: "BANK OF AMERICA"
     notes: "Minimum payment on the 1st (posted 7/1, 9/1, 10/1). Card carries $4,960 at ~$77/mo interest + a $40 late fee 8/4. Monarch BoA feed stale since 2026-08-25."
 
   - name: "BoA Platinum Plus 2 - 7250 (min)"
@@ -702,6 +710,7 @@ payments:
     autopay_type: min
     category: personal
     zoho_match: null
+    posting_match: "BANK OF AMERICA"
     notes: "No BoA debit seen on 4354 for Sep 18-20 -- CONFIRM the Sep payment went through. Card $2,519 at ~$51/mo interest."
 
   - name: "BoA Visa Platinum - 2986 (full)"
@@ -713,6 +722,7 @@ payments:
     autopay_type: full
     category: personal
     zoho_match: null
+    posting_match: "BANK OF AMERICA"
     notes: "Pays in full; balance is a few dollars."
 
   - name: "Discover Gray (full)"
@@ -724,6 +734,7 @@ payments:
     autopay_type: full
     category: personal
     zoho_match: null
+    posting_match: "DISCOVER"
     notes: "Balance $0 and no payment Jun-Oct 2026; harmless at $0."
 
   - name: "Discover Rainbow (full)"
@@ -735,6 +746,7 @@ payments:
     autopay_type: full
     category: personal
     zoho_match: null
+    posting_match: "DISCOVER"
     notes: "Statement balance in full on the 14th: $110.66, $38.31, $411.40, $199.62 (Jul-Oct 2026)."
 
   - name: "Citi Rewards+ (full)"
@@ -873,6 +885,7 @@ payments:
     autopay_type: null
     category: personal
     zoho_match: "IRS"
+    posting_match: "IRS|INTERNAL REVENUE"
     notes: "Monthly installment agreement (Bills sheet Loans tab, cross-check 2026-10-17). First debit seen 2026-10-13."
 
   - name: "Lafayette FCU Personal Loan"
