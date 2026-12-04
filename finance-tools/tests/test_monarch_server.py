@@ -1,7 +1,7 @@
 """Unit tests for the pure parts of monarch_server.py: the figures and their rules (no network)."""
 import asyncio
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -124,6 +124,24 @@ def test_figures_shape_order_and_as_of():
     assert got[2] == {"name": "unsynced_accounts", "value": 1, "unit": "accounts", "as_of": ago(minutes=10)}
 
 
+def test_needs_review_count_and_floor():
+    rows = [{"needsReview": True}, {"needsReview": False}, {}, {"needsReview": True}]
+    assert m.count_needs_review(rows) == 2 and m.count_needs_review([]) == 0
+    assert m.needs_review_floor(date(2026, 12, 4)) == date(2025, 12, 4)
+    assert m.needs_review_floor(date(2026, 12, 4), days=30) == date(2026, 11, 4)
+
+
+def test_figures_carry_needs_review_between_the_category_and_the_sync():
+    accts = [acct("Fresh", ago(hours=2))]
+    got = m.figures(accts, ago(minutes=10), 57, ago(minutes=20), NOW, needs_review=215, needs_review_at=ago(minutes=5))
+    assert [g["name"] for g in got] == ["uncategorized_transactions", "needs_review_transactions",
+                                        "hours_since_sync", "unsynced_accounts"]
+    assert got[1] == {"name": "needs_review_transactions", "value": 215, "unit": "transactions", "as_of": ago(minutes=5)}
+    # the two counts are independent: either can be missing without the other
+    assert [g["name"] for g in m.figures(None, None, None, None, NOW, needs_review=0)] == ["needs_review_transactions"]
+    assert m.figures(None, None, None, None, NOW, needs_review=0)[0]["as_of"] == NOW.isoformat()
+
+
 def test_figures_leave_out_what_could_not_be_read():
     accts = [acct("Fresh", ago(hours=2))]
     assert m.figures(None, None, None, None, NOW) == []
@@ -137,7 +155,8 @@ def test_figures_leave_out_what_could_not_be_read():
     assert m.figures(accts, None, 3, None, NOW)[0]["as_of"] == NOW.isoformat()
 
 
-@pytest.mark.parametrize("name", ["key_indicators", "unsynced_accounts", "uncategorized_transactions"])
+@pytest.mark.parametrize("name", ["key_indicators", "unsynced_accounts", "uncategorized_transactions",
+                                  "needs_review_transactions"])
 def test_tools_are_registered(name):
     tools = {t.name: t for t in asyncio.run(m.server.list_tools())}
     assert name in tools
@@ -148,5 +167,10 @@ def test_tools_are_registered(name):
 def test_uncategorized_transactions_refuses_a_bad_limit():
     with pytest.raises(ValueError):
         asyncio.run(m.uncategorized_transactions(0))
+
+
+def test_needs_review_transactions_refuses_a_bad_limit():
+    with pytest.raises(ValueError):
+        asyncio.run(m.needs_review_transactions(101))
     with pytest.raises(ValueError):
         asyncio.run(m.uncategorized_transactions(101))

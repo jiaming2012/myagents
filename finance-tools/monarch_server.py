@@ -8,6 +8,13 @@ Key Indicators:
   uncategorized_transactions  transactions in Monarch's own Uncategorized category, all
                               time, as the app's Uncategorized filter counts them
                               (unit transactions; as_of = when Monarch was asked)
+  needs_review_transactions   transactions Monarch flags "needs review", the queue behind
+                              the app's "Let's review some transactions" banner, dated in
+                              the last NEEDS_REVIEW_DAYS (365). A different set from the
+                              category above: a transaction can be categorized and still
+                              flagged, or sit in Uncategorized unflagged. The API has no
+                              needs-review filter, so the count walks the window a page
+                              at a time (unit transactions; as_of = when Monarch was asked)
   hours_since_sync            hours since the newest sync on any live linked account
                               (unit hours; as_of = that sync itself, so Clearspan's Run
                               Limit judges the sync and not this server)
@@ -25,7 +32,7 @@ Usage:
 Register it in Clearspan with command `python`, arguments `monarch_server.py`, and this
 directory. The account list is the one sync_status caches (.sync_status_cache.json, 30
 minutes), shared with the Finance Source so two Sources cost one Monarch call; the
-uncategorized count is cached the same way in .monarch_source_cache.json. Secrets, the
+uncategorized and needs-review counts are cached the same way in .monarch_source_cache.json. Secrets, the
 Monarch session and the caches live in DATA_DIR ($FINANCE_TOOLS_DATA, default this
 directory), like every other command here.
 """
@@ -36,7 +43,7 @@ import contextlib
 import json
 import logging
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -47,6 +54,9 @@ from sync_status import DATA_DIR, MONARCH_FIX, monarch_is_parked
 CACHE_FILE = DATA_DIR / ".monarch_source_cache.json"
 UNSYNCED_HOURS = 24  # "verified in the last 24 hours": the Operator's own words
 MAX_PAGE = 100
+NEEDS_REVIEW_DAYS = 365   # the flag has no filter of its own, so the count walks this window
+REVIEW_PAGE = 500         # transactions per call while walking it
+REVIEW_MAX_PAGES = 12     # 6,000 transactions: a cap, not a target; the figure says if it hit
 
 
 # --- the figures (pure; tested) ------------------------------------------------------
@@ -121,6 +131,16 @@ def uncategorized_total(page: dict | None) -> int | None:
         return None
 
 
+def needs_review_floor(today: date, days: int = NEEDS_REVIEW_DAYS) -> date:
+    """The oldest date the needs-review count looks at."""
+    return today - timedelta(days=days)
+
+
+def count_needs_review(rows: list[dict]) -> int:
+    """How many of these transactions Monarch flags needsReview."""
+    return sum(1 for t in rows if t.get("needsReview"))
+
+
 def slim_transaction(t: dict) -> dict[str, Any]:
     return {"id": t.get("id"), "date": t.get("date"), "amount": t.get("amount"), "pending": bool(t.get("pending")),
             "merchant": (t.get("merchant") or {}).get("name"), "account": (t.get("account") or {}).get("displayName"),
@@ -128,14 +148,18 @@ def slim_transaction(t: dict) -> dict[str, Any]:
 
 
 def figures(accounts: list[dict] | None, accounts_at: str | None, uncategorized: int | None,
-            uncategorized_at: str | None, now: datetime, limit_hours: int = UNSYNCED_HOURS) -> list[dict[str, Any]]:
+            uncategorized_at: str | None, now: datetime, limit_hours: int = UNSYNCED_HOURS,
+            needs_review: int | None = None, needs_review_at: str | None = None) -> list[dict[str, Any]]:
     """The key_indicators answer, in the shape Clearspan reads. `accounts` is None when
-    Monarch's account list could not be read, `uncategorized` None when the count could
-    not; each figure that rests on a missing source is left out."""
+    Monarch's account list could not be read, `uncategorized` / `needs_review` None when
+    that count could not; each figure that rests on a missing source is left out."""
     out: list[dict[str, Any]] = []
     if uncategorized is not None:
         out.append({"name": "uncategorized_transactions", "value": uncategorized, "unit": "transactions",
                     "as_of": uncategorized_at or now.isoformat()})
+    if needs_review is not None:
+        out.append({"name": "needs_review_transactions", "value": needs_review, "unit": "transactions",
+                    "as_of": needs_review_at or now.isoformat()})
     if accounts is not None:
         sync = last_sync(accounts)
         if sync is not None:
@@ -195,6 +219,39 @@ async def _uncategorized() -> dict:
     return await cached("uncategorized", _count_uncategorized, path=CACHE_FILE)
 
 
+async def _review_pages(since: date, want: int | None = None):
+    """Yield the window's transactions newest first, REVIEW_PAGE at a time, until the
+    window is exhausted, `want` flagged ones have been seen, or REVIEW_MAX_PAGES."""
+    from monarch_client import auth_error_message, is_auth_error
+    mm = await _client()
+    offset, flagged = 0, 0
+    for _ in range(REVIEW_MAX_PAGES):
+        try:
+            d = await mm.get_transactions(limit=REVIEW_PAGE, offset=offset, start_date=since.isoformat(),
+                                          end_date=date.today().isoformat())
+        except Exception as e:
+            if is_auth_error(e):
+                raise RuntimeError(auth_error_message()) from e
+            raise
+        rows = (d.get("allTransactions") or {}).get("results") or []
+        yield rows
+        flagged += count_needs_review(rows)
+        if len(rows) < REVIEW_PAGE or (want is not None and flagged >= want):
+            return
+        offset += REVIEW_PAGE
+
+
+async def _count_needs_review() -> int:
+    total = 0
+    async for rows in _review_pages(needs_review_floor(date.today())):
+        total += count_needs_review(rows)
+    return total
+
+
+async def _needs_review() -> dict:
+    return await cached("needs_review", _count_needs_review, path=CACHE_FILE)
+
+
 def _json(v: Any) -> str:
     return json.dumps(v, default=str)
 
@@ -208,7 +265,9 @@ logging.getLogger("gql").setLevel(logging.WARNING)
 
 
 @server.tool(description="The figures this Source reports: uncategorized_transactions (transactions in "
-             "Monarch's Uncategorized category, all time); hours_since_sync (hours since the newest "
+             "Monarch's Uncategorized category, all time); needs_review_transactions (transactions "
+             f"Monarch flags needs-review, dated in the last {NEEDS_REVIEW_DAYS} days: the app's review "
+             "queue, a different set from the category); hours_since_sync (hours since the newest "
              "sync on any live linked account, whose as_of is that sync); unsynced_accounts (live "
              f"linked accounts disconnected, needing re-authentication, or not synced in {UNSYNCED_HOURS} "
              "hours). Manual, hidden, deactivated and sync-disabled accounts are left out. A figure "
@@ -216,9 +275,11 @@ logging.getLogger("gql").setLevel(logging.WARNING)
 async def key_indicators() -> str:
     with contextlib.redirect_stdout(sys.stderr):
         now = datetime.now(timezone.utc)
-        accounts, unc = await asyncio.gather(_accounts(), _uncategorized())
+        accounts, unc, rev = await asyncio.gather(_accounts(), _uncategorized(), _needs_review())
         return _json(figures(None if accounts.get("error") else accounts["accounts"], accounts.get("fetched_at"),
-                             unc["value"], unc["computed_at"] if unc["value"] is not None else None, now))
+                             unc["value"], unc["computed_at"] if unc["value"] is not None else None, now,
+                             needs_review=rev["value"],
+                             needs_review_at=rev["computed_at"] if rev["value"] is not None else None))
 
 
 @server.tool(description="The accounts behind unsynced_accounts, oldest sync first, each with its reason "
@@ -245,6 +306,26 @@ async def uncategorized_transactions(limit: int = 25) -> str:
         page = await asyncio.wait_for(_uncategorized_page(limit), SOURCE_TIMEOUT_SECONDS)
         rows = [slim_transaction(t) for t in (page.get("allTransactions") or {}).get("results") or []]
         return _json({"total": uncategorized_total(page), "transactions": rows})
+
+
+@server.tool(description="The newest `limit` (1-100, default 25) transactions Monarch flags needs-review, "
+             f"dated in the last {NEEDS_REVIEW_DAYS} days, with the window's total: date, amount, merchant, "
+             "account, the bank's description, pending flag. Asks Monarch each time (a page per 500 "
+             "transactions walked). Work the queue with task finance:categorize.",
+             annotations=READ_ONLY, structured_output=False)
+async def needs_review_transactions(limit: int = 25) -> str:
+    if not 1 <= limit <= MAX_PAGE:
+        raise ValueError(f"limit must be between 1 and {MAX_PAGE}")
+    with contextlib.redirect_stdout(sys.stderr):
+        async def walk():
+            rows: list[dict] = []
+            async for page in _review_pages(needs_review_floor(date.today()), want=limit):
+                rows += [slim_transaction(t) for t in page if t.get("needsReview")]
+            return rows
+        rows = await asyncio.wait_for(walk(), SOURCE_TIMEOUT_SECONDS)
+        total = await _needs_review()
+        return _json({"since": needs_review_floor(date.today()).isoformat(), "total": total["value"],
+                      "transactions": rows[:limit]})
 
 
 if __name__ == "__main__":
