@@ -351,10 +351,20 @@ this directory. `task mcp` runs it by hand; `task mcp:test` runs its unit tests.
 
 | Tool | What it does | Read-only |
 |------|--------------|-----------|
-| `key_indicators` | `sync_errors`: findings of severity error from `sync_status`; `days_to_shortfall`: days until the forecast first takes a bank account below zero, 30 when it never does in the horizon | — |
+| `key_indicators` | `sync_errors`: findings of severity error from `sync_status`; `days_to_shortfall`: days until the forecast first takes a bank account below zero, 30 when it never does in the horizon; the books' backlog (`docs/books-indicators-proposal.md`): `oldest_unbooked_days`, `unmatched_merchants`, `unreconciled_months`, `toast_export_age_days` | — |
+| `books_status` | The breakdown behind the books figures per live Zoho account: uncategorized lines sorted into their remedy (toast / unmatched / agent), oldest line, book vs feed balance, months without a reconciliation record, Toast export coverage | yes |
 | `sync_status` | `task sync-status -- --json`, with `fresh` to re-query | yes |
 | `payment_forecast` | `task forecast` as data, for 1–365 days | yes |
 | `upcoming_payments` | `task due` as data: the schedule from `payments.yaml`, no logins | yes |
+
+The books figures come from a snapshot file, `.books_status.json` in `DATA_DIR`, that
+`task zoho:books-check` (or the books cycle, at its end) writes from Zoho; the Source
+re-reads from Zoho only the accounts whose live uncategorized count, already on the bank
+accounts list `sync_status` fetches, differs from the snapshot's, and an account at zero
+is cleared with no call. Their `as_of` is `.books_cycle_last_run`, the stamp only the
+cycle writes (`books_status.stamp_cycle_run`): when the backlog was last worked, not when
+it was last measured, so a cycle that stops running shows as an overdue agent in
+Clearspan. No snapshot yet means no books figures; no stamp yet means no `as_of`.
 
 Decisions: a figure whose source cannot be read is left out, not reported as zero,
 so Clearspan's freshness rule can flag it. Monarch and Zoho are asked at most every 30
