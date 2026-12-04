@@ -3,12 +3,12 @@
 A payout exported while its row still reads CAPTURED (or anything but SENT) can
 change afterwards — on 2026-11-16 the row for the Nov 14 sales day went from
 307.59 / fees 11.77 / 9 txns to 345.04 / 13.49 / 12 txns once sent, which
-toast_xero reports as a deposit that does not balance (unreconciled_diff) and
+the Toast preview reports as a deposit that does not balance (unreconciled_diff) and
 zoho_books_recon.py then leaves the Mercury credit uncategorized.
 
-This module reads the Status column that toast_xero ignores, finds payout zips
-in the toast_xero inputs/ folder that still hold provisional rows, and refreshes
-them: the stale zip moves to inputs/.provisional/ (invisible to toast_xero's
+This module reads the Status column that the Toast parsers ignore, finds payout zips
+in the Toast inputs folder (toast.INPUTS_DIR) that still hold provisional rows, and refreshes
+them: the stale zip moves to inputs/.provisional/ (invisible to the Toast parsers'
 non-recursive globs and to the exporter's presence check) and `task toast:export`
 re-downloads the same range. A failed export puts the old file back so the
 pipeline keeps working on yesterday's figures.
@@ -19,13 +19,13 @@ import io
 import re
 import shutil
 import subprocess
+import sys
 import zipfile
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-REPO = Path.home() / "projects/yumyums/accounting/xero"
-INPUTS = REPO / "inputs"
+from toast import INPUTS_DIR as INPUTS, ROOT  # noqa: E402
 PROVISIONAL_SUBDIR = ".provisional"
 FINAL_STATUS = "SENT"
 NAME_RE = re.compile(r"^PayoutOverviewByPayout_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.zip$")
@@ -54,7 +54,7 @@ def row_status(row: dict) -> str:
 
 
 def row_key(row: dict) -> tuple[str, str] | None:
-    """(settled date ISO, payout amount) — how a toast_xero deposit's payout rows are found."""
+    """(settled date ISO, payout amount) — how a previewed deposit's payout rows are found."""
     settled, payout = (row.get("Settled date") or "").strip(), (row.get("Payout") or "").strip()
     if not settled or not payout:
         return None
@@ -85,9 +85,9 @@ def status_index(inputs: Path = INPUTS) -> dict[tuple[str, str], str]:
 
 
 def _run_export(frm: date, to: date) -> int:
-    """Re-download one payout range through toast_xero's own Taskfile target."""
-    return subprocess.call(["task", "toast:export", "--", "--from", frm.isoformat(), "--to", to.isoformat()],
-                           cwd=str(REPO))
+    """Re-download one payout range through the Toast exporter (`python -m toast export`)."""
+    return subprocess.call([sys.executable, "-m", "toast", "export", "--from", frm.isoformat(), "--to", to.isoformat()],
+                           cwd=str(ROOT))
 
 
 def refresh(path: Path, say=print, run=_run_export) -> int | None:

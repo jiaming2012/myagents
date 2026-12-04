@@ -241,6 +241,19 @@ task zoho:feed / zoho:feed:apply          # feed-only accounts: BoA, Lafayette F
 task zoho:reconcile / zoho:feed:reconcile -- --apply   # month-end records
 ```
 
+```bash
+task zoho:toast-export -- --from YYYY-MM-DD   # download new Toast payout + sales-day zips (headless; a window only for the login)
+task zoho:toast-dump                          # preview every Mercury Toast credit's split -> .toast_preview_2026.json
+task zoho:toast-preview -- --from D --to D    # read one day's split on screen
+task zoho:toast-test                          # the Toast module's unit tests, no network
+```
+
+The Toast side lives in `toast/` (`python -m toast`): the report export, the parsers,
+the deposit builder and the preview, with `toast_mapping.yaml` naming the account code
+and sign of every Toast category and the downloaded zips in `data/toast/` (gitignored;
+`TOAST_INPUTS_DIR` overrides). It was extracted on 2026-12-03 from the retired Xero
+project's `toast_xero` package, which finance-tools no longer touches.
+
 `zoho_books_recon.py` with `merchants.yaml` (classification), `closing_balances.yaml`
 (statement balances) and the `.zoho_recon_state.json` checkpoint. Start with
 `docs/zoho-books-runbook.md`; `docs/zoho-books-handoff-boa.md` §0 is the per-account status.

@@ -1,0 +1,80 @@
+# Toast -> ledger account mapping (toast_mapping.yaml), read by toast/mapping.py.
+#
+# Each category below corresponds to a Toast/QuickBooks line on the deposit
+# split. `account_code` is the chart-of-accounts code the line posts to
+# (the codes are shared by the retired Xero chart and Zoho Books). `sign` is
+# the sign the line item carries ON THE DEPOSIT, irrespective of how Toast
+# reports its source value:
+#
+#   positive  -> line is +abs(toast_value) (adds to the deposit total)
+#   negative  -> line is -abs(toast_value) (deducts from the deposit total)
+#
+# Decoupling deposit-sign from Toast-polarity makes the YAML readable: you
+# can look at each entry and know whether it adds to or subtracts from the
+# bank deposit, without reasoning about whether Toast happens to report a
+# negative number for that field this month.
+#
+# The Feb 28 deposit is the canonical reconciliation test: all seven
+# categories must sum to the payout amount ($613.22).
+#
+
+mappings:
+  Sales:
+    account_code: "4000"       # Sale of Goods (REVENUE) — clean fit for restaurant POS sales
+    sign: positive          # gross sales add to the deposit
+  Discounts:
+    account_code: "4300"       # Returns and Allowances (REVENUE) — nearest-fit contra-revenue;
+    sign: negative          # no dedicated "Sales Discounts" account in the chart
+                            # discounts reduce sales -> deduct from deposit
+  Sales tax to pay:
+    account_code: "2230"       # Sales Tax (CURRLIAB) — exact fit
+    sign: positive          # tax was collected and is held for the state
+  Tips Processing Fees:
+    account_code: "4200"       # Other Revenues (REVENUE) — nearest-fit; Toast's tip-processing
+    sign: positive          # cut is recorded as income to us, no dedicated tip-income account
+  Undistributed Tips:
+    account_code: "2130"       # Payroll Liabilities (CURRLIAB) — nearest-fit; tips owed to
+    sign: positive          # employees are a payroll obligation, no dedicated "Tips Payable"
+  Cash from Sales:
+    account_code: "1100"       # Cash on Hand (CURRENT asset) — purpose-created
+    sign: negative          # cash stayed in the till; deduct from the bank deposit
+  Commissions & fees:
+    account_code: "6040"       # Merchant Fees (EXPENSE) — Toast = payment processor;
+    sign: negative          # merchant fees is the standard category for processor fees
+  Withholdings:
+    account_code: "6041"       # Toast Withholdings (EXPENSE) — dedicated account for
+    sign: negative          # Toast reserves/holdbacks/adjustments, distinct from 6040
+                            # merchant fees; Toast withheld from our payout, deducts
+  Unpaid Orders:
+    account_code: "1310"       # Other Receivables (CURRENT asset) — sales rung up but not
+    sign: negative          # paid that day (customer tab); 1200 A/R is the system
+                            # A/R type which can't take bank-transaction lines.
+                            # SIGNED SOURCE: a negative Toast value (prior tab settled
+                            # today) flips this line positive, adding to the deposit.
+  Deposit Paid-In:
+    account_code: "2050"       # Customer Deposits (CURRLIAB) — money collected today for
+    sign: positive          # a future event (Revenue summary "Paid in total"); adds to
+                            # the deposit without touching sales, held as a liability
+  Deposit Redeemed:
+    account_code: "2050"       # Customer Deposits (CURRLIAB) — today's sales paid with a
+    sign: negative          # previously-collected deposit (Payments summary "Deposit
+                            # Sales Collected" row); releases the liability, deducts
+  Third-Party Tender Receivable:
+    account_code: "1330"       # Third-Party Tender Receivable (CURRENT asset) — Payments
+    sign: negative          # summary "Other" tenders (Grubhub, Toast-Takeout-Reward)
+                            # settle outside the Toast payout; the partner's own
+                            # remittance is coded against 1330 to clear it.
+  Split Payout Clearing:
+    account_code: "1320"       # Toast Split Payout Clearing (CURRENT asset) — dedicated;
+    sign: positive          # NOTE: sign is ignored for this category. The builder
+                            # computes the balancing amount (own sign preserved) when
+                            # Toast pays one sales day across multiple Mercury credits.
+                            # Nets to 0.00 per split; a lingering balance means an
+                            # installment hasn't posted yet.
+
+# Categories that appear in historical QB exports but have no Toast Sales
+# Summary source field. The regression command treats these as expected
+# unmapped (no failure) instead of a real spec violation.
+expected_unmapped:
+  - Missed Payments
+  - Missed Payment Taxes

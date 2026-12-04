@@ -93,7 +93,7 @@ confidence. Money leaving a Monarch account for the business is not decided here
 Settings live under `pairing:` in `data/categorize/rules.yaml` (words, window, categories, Mercury
 account ids; the ids default to the accounts `merchants.yaml` reconciles). `--no-pairing` skips the
 step for one run. The Mercury lookup needs `MERCURY_API_TOKEN`, read as `mercury_classify.py` reads it
-(`finance-tools/.env`, or the toast_xero checkout's `.env`); without it the run warns and pairs
+(`finance-tools/.env`); without it the run warns and pairs
 against Monarch only.
 
 Two plain rules cover the sides that need no pairing: a wire naming "Yumyums Kitchen" is Yumyums, and
