@@ -295,3 +295,67 @@ One correction to 7.2's "`--to yesterday`, for the right reason": both reasons h
 session notes rather than the runbook). So a same-day export does fail, and the
 `default_from` argument is the second reason to export through yesterday. The runbook's
 `--to <today>` line should change with the cycle.
+
+### 7.6 The build agent's hybrid, 2026-12-04 — adopted; amends 7.1's recommendation and 7.5
+
+The two designs in 7.1 are the ends of a spectrum. The adopted design sits between them:
+**the cycle's file is the baseline, and the Source refreshes only what a free signal says
+has changed.**
+
+The free signal already exists. The Source fetches the Zoho bank accounts list every 30
+minutes for `sync_errors`, and that list carries `uncategorized_transactions` per account
+(`sync_status.slim_zoho_account` keeps it as `uncategorized`). A line categorized by hand
+in the Zoho UI changes exactly that number, and so does a new feed line. Comparing the
+live counts with the counts the cycle wrote into its file says, at no extra cost, whether
+the file still describes the books.
+
+Per figure:
+
+- `toast_export_age_days` — read from the filesystem. Always live, never a Zoho call.
+- `unreconciled_months` — served from the file. It changes only when the cycle posts a
+  record or on a rare hand reconciliation; three calls per check is not worth that case.
+- `oldest_unbooked_days` and `unmatched_merchants` — served from the file while every
+  account's live count equals the file's. An account whose live count is zero contributes
+  zero to both with no further call. An account whose count differs from the file is
+  recomputed for that account alone: one call for the oldest line, one page per 200 lines
+  for the classification, with the same functions the cycle uses.
+- `books_status` follows the same rule, so the Dashboard breakdown is as current as the
+  figures.
+
+**Cost:** zero Zoho calls on a day where nothing changed between cycles. A hand fix in
+the UI costs one or two calls on the next poll after the half-hourly list refresh; new
+feed lines cost the same for the accounts they land on. Far below the hourly check's
+100–240 a day and strictly more current than the pure file.
+
+**`as_of` stays the cycle's stamp — the one rule to hold firm.** If the Source's recompute
+also refreshed `as_of`, new feed lines arriving daily would keep it fresh and mask a dead
+launchd job again. ADR 0029 defines `as_of` as when the agent last ran, so a figure
+fresher than its `as_of` is literally correct: the stamp says when the backlog was last
+worked, the value says what the backlog is now.
+
+Two additions:
+
+- **`task zoho:books-check`** recomputes the figures and `books_status` and writes the
+  file, with no Toast export and no write to Zoho: a forced refresh in a few calls after a
+  sitting in the UI, and the same code path the Source uses for a diverged account.
+- **A known blind spot, written down:** a count unchanged because one line was
+  categorized and one new line arrived in the same window serves a stale file until the
+  next cycle or `books-check`.
+
+A push-based option was looked for: Zoho Books webhooks are documented for documents
+such as invoices and bills, and firing on bank feed transactions could not be confirmed,
+so nothing is built on them.
+
+Two clarifications from the author, accepted into the design:
+
+- **`books-check` does not touch the stamp.** It refreshes what the backlog *is*; only
+  `task zoho:cycle`, which works the backlog, writes `.books_cycle_last_run`. Otherwise a
+  check after a UI sitting would report an agent run that never happened.
+- **No file, no figures.** Before the first cycle or `books-check` has written the file,
+  the four books figures are left out of `key_indicators` (the existing "never invented"
+  rule), and `books_status` says so. The Source does not fall back to a live computation,
+  which would silently become the hourly check 7.1 argued against.
+
+Sign-off list, final: the four names and units; the levels 7, 1, 1, 7; the 07:30
+schedule; whether `toast_export_age_days` is wanted. The file-versus-live question is
+settled by this section.
