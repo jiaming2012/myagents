@@ -28,11 +28,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from dotenv import load_dotenv
-
-from toast import INPUTS_DIR, ROOT  # noqa: E402
-
-load_dotenv(ROOT / ".env")
+from toast import INPUTS_DIR  # noqa: E402  (importing the package loads finance-tools/.env)
 
 MERCURY_API_BASE = "https://api.mercury.com/api/v1"
 DEFAULT_TOAST_ACCOUNT_NAME_SUBSTRING = "Mercury: Income"

@@ -242,7 +242,7 @@ task zoho:reconcile / zoho:feed:reconcile -- --apply   # month-end records
 ```
 
 ```bash
-task zoho:toast-export -- --from YYYY-MM-DD   # download new Toast payout + sales-day zips (headless; a window only for the login)
+task zoho:toast-export -- --from YYYY-MM-DD   # download new Toast payout + sales-day zips (headless; signs in with TOAST_USERNAME/PASSWORD)
 task zoho:toast-dump                          # preview every Mercury Toast credit's split -> .toast_preview_2026.json
 task zoho:toast-preview -- --from D --to D    # read one day's split on screen
 task zoho:toast-test                          # the Toast module's unit tests, no network
@@ -251,7 +251,10 @@ task zoho:toast-test                          # the Toast module's unit tests, n
 The Toast side lives in `toast/` (`python -m toast`): the report export, the parsers,
 the deposit builder and the preview, with `toast_mapping.yaml` naming the account code
 and sign of every Toast category and the downloaded zips in `data/toast/` (gitignored;
-`TOAST_INPUTS_DIR` overrides). It was extracted on 2026-12-03 from the retired Xero
+`TOAST_INPUTS_DIR` overrides). The export keeps its Toast session in a persistent Chrome
+profile; when it has expired it signs in again headless with `TOAST_USERNAME` and
+`TOAST_PASSWORD` from `.env`, and opens a window only if Toast asks for more than that
+(a code, a CAPTCHA). It was extracted on 2026-12-03 from the retired Xero
 project's `toast_xero` package, which finance-tools no longer touches.
 
 `zoho_books_recon.py` with `merchants.yaml` (classification), `closing_balances.yaml`

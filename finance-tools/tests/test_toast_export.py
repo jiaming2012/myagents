@@ -34,6 +34,13 @@ def _sales_zip(path: Path, members=te.SALES_SUMMARY_REQUIRED_MEMBERS) -> None:
             zf.writestr(m, "a,b\n1,2\n")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_credentials(monkeypatch):
+    """The operator's .env is loaded at package import; tests opt in to credentials explicitly."""
+    monkeypatch.delenv(te.USERNAME_ENV, raising=False)
+    monkeypatch.delenv(te.PASSWORD_ENV, raising=False)
+
+
 @pytest.fixture
 def inputs(tmp_path: Path) -> Path:
     d = tmp_path / "inputs"
@@ -153,6 +160,41 @@ class TestSession:
         page.wait_for_url.side_effect = TimeoutError("slow")
         with pytest.raises(te.AuthTimeout):
             te.ensure_logged_in(page, te.PAYOUTS_URL, lambda s: None, timeout_s=1)
+
+    def test_credentials_none_unless_both_set(self, monkeypatch):
+        assert te.credentials() is None
+        monkeypatch.setenv(te.USERNAME_ENV, "ops@yum.example")
+        assert te.credentials() is None
+        monkeypatch.setenv(te.PASSWORD_ENV, "pw")
+        assert te.credentials() == ("ops@yum.example", "pw")
+
+    def test_login_with_credentials_fills_username_then_password(self):
+        page = MagicMock()
+        page.url = "https://auth.toasttab.com/u/login/identifier?state=x"
+        page.wait_for_url.side_effect = lambda *a, **k: setattr(page, "url", te.PAYOUTS_URL)
+        said = []
+        assert te.login_with_credentials(page, "ops@yum.example", "pw", said.append) is True
+        assert [c.args[:2] for c in page.fill.call_args_list] == [
+            (te.USERNAME_FIELD, "ops@yum.example"), (te.PASSWORD_FIELD, "pw")]
+        assert page.click.call_count == 2
+        assert said == [te.CREDENTIAL_INSTRUCTION]
+
+    def test_login_with_credentials_false_when_toast_still_asks(self):
+        page = MagicMock()
+        page.url = "https://auth.toasttab.com/u/login/password?state=x"
+        page.wait_for_url.side_effect = TimeoutError("mfa page")   # never reached the admin page
+        said = []
+        assert te.login_with_credentials(page, "u", "p", said.append) is False
+        assert said[0] == te.CREDENTIAL_INSTRUCTION and "did not reach" in said[1]
+
+    def test_ensure_logged_in_tries_credentials_before_asking_the_operator(self):
+        page = MagicMock()
+        page.url = "https://auth.toasttab.com/u/login/identifier?state=x"
+        page.wait_for_url.side_effect = lambda *a, **k: setattr(page, "url", te.PAYOUTS_URL)
+        said = []
+        te.ensure_logged_in(page, te.PAYOUTS_URL, said.append, timeout_s=1, creds=("u", "p"))
+        assert te.LOGIN_INSTRUCTION not in said
+        page.fill.assert_called()
 
     def test_set_custom_range_types_dates_and_applies(self):
         page = MagicMock()
@@ -341,6 +383,45 @@ class TestRunExport:
                              session_factory=ctx.launch)
         assert code == 0
         assert ctx.launches == [True]                    # never opened a window
+
+    def test_credentials_log_in_headless_without_a_window(self, inputs, monkeypatch):
+        monkeypatch.setenv(te.USERNAME_ENV, "ops@yum.example")
+        monkeypatch.setenv(te.PASSWORD_ENV, "pw")
+        ctx = _FakeCtx(inputs, [date(2026, 9, 18)], login_until_headed=True)
+
+        def toast_accepts(*a, **k):      # the password page leads straight to the admin page
+            ctx.headed_seen = True
+            ctx.page.url = te.PAYOUTS_URL
+        ctx.page.wait_for_url.side_effect = toast_accepts
+        said = []
+        code = te.run_export(inputs, date(2026, 9, 19), date(2026, 9, 27), say=said.append,
+                             session_factory=ctx.launch)
+        assert code == 0
+        assert ctx.launches == [True]                    # never opened a window
+        assert te.CREDENTIAL_INSTRUCTION in said and te.LOGIN_INSTRUCTION not in said
+        assert ctx.page.fill.call_args_list[0].args[:2] == (te.USERNAME_FIELD, "ops@yum.example")
+        assert (inputs / te.sales_filename(date(2026, 9, 18))).exists()
+
+    def test_credentials_rejected_falls_back_to_the_window(self, inputs, monkeypatch):
+        monkeypatch.setenv(te.USERNAME_ENV, "ops@yum.example")
+        monkeypatch.setenv(te.PASSWORD_ENV, "pw")
+        ctx = _FakeCtx(inputs, [date(2026, 9, 18)], login_until_headed=True)
+        attempts = []
+
+        def toast_wants_more(*a, **k):
+            attempts.append(ctx.launches[-1])
+            if len(attempts) <= 2:                       # headless, then in the window: Toast asks for a code
+                raise TimeoutError("mfa")
+            ctx.headed_seen = True                       # operator types the code in the window
+            ctx.page.url = te.PAYOUTS_URL
+        ctx.page.wait_for_url.side_effect = toast_wants_more
+        said = []
+        code = te.run_export(inputs, date(2026, 9, 19), date(2026, 9, 27), say=said.append,
+                             session_factory=ctx.launch)
+        assert code == 0
+        assert ctx.launches == [True, False, True]       # probe + credentials, window, downloads
+        assert attempts == [True, False, False]       # credentials twice, then the operator wait
+        assert said.count(te.LOGIN_INSTRUCTION) == 1
 
     def test_login_needed_opens_headed_once_then_downloads_headless(self, inputs):
         ctx = _FakeCtx(inputs, [date(2026, 9, 18)], login_until_headed=True)

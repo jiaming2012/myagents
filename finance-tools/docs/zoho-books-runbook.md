@@ -25,7 +25,7 @@ original plan), `zoho-books-recon-report.md` (outcome + API facts),
 
 ```
 cd ~/projects/myagents/finance-tools
-task zoho:toast-export -- --from <last> --to <today>   # new Toast sales days (headless; a browser window only when Toast wants a login)
+task zoho:toast-export -- --from <last> --to <today>   # new Toast sales days (headless; signs in with TOAST_USERNAME/PASSWORD from .env, a window only if Toast asks for more)
 task zoho:toast-dump            # refresh .toast_preview_2026.json (first re-exports any payout file Toast had not marked SENT)
 task zoho:recon                 # dry run: pairing table, plan, unmatched merchants
 task zoho:recon:apply           # categorize / match / Toast journals; stops cleanly at the API cap
