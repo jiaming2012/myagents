@@ -10,6 +10,11 @@ Key Indicators:
                       sync_status (findings of severity "error")
   days_to_shortfall   days until the first day a bank account's projected balance goes
                       below zero in the payment forecast; the horizon (30) when none
+  oldest_unbooked_days, unmatched_merchants, unreconciled_months, toast_export_age_days
+                      the books' backlog (books_status.py; docs/books-indicators-proposal.md):
+                      served from the snapshot `task zoho:books-check` or the cycle wrote,
+                      refreshed only for accounts whose live uncategorized count differs,
+                      `as_of` = the cycle's end stamp; left out until a snapshot exists
 
 Usage:
     python mcp_server.py                     # speaks MCP on stdin/stdout; logs to stderr
@@ -89,9 +94,11 @@ def days_to_shortfall(forecast: dict | None, horizon: int = HORIZON_DAYS, today:
 
 
 def figures(sync_result: dict | None, forecast: dict | None, now: datetime,
-            forecast_at: datetime | None = None, horizon: int = HORIZON_DAYS) -> list[dict[str, Any]]:
+            forecast_at: datetime | None = None, horizon: int = HORIZON_DAYS,
+            books: dict | None = None, books_stamp: str | None = None) -> list[dict[str, Any]]:
     """The key_indicators answer, in the shape Clearspan reads. A figure whose source
-    could not be read is left out rather than invented."""
+    could not be read is left out rather than invented. `books` is a books_status
+    snapshot already read against the live counts; `books_stamp` the cycle's end time."""
     out: list[dict[str, Any]] = []
     errors = sync_error_count(sync_result)
     if errors is not None:
@@ -101,6 +108,9 @@ def figures(sync_result: dict | None, forecast: dict | None, now: datetime,
     if days is not None:
         out.append({"name": "days_to_shortfall", "value": days, "unit": "days",
                     "as_of": (forecast_at or now).isoformat()})
+    if books is not None:
+        import books_status as bs
+        out += bs.figures(books, now.date(), books_stamp)
     return out
 
 
@@ -151,14 +161,16 @@ def cache_fresh(entry: dict | None, now: datetime, ttl_minutes: int = CACHE_TTL_
     return (now - at) < timedelta(minutes=ttl)
 
 
-async def cached(key: str, compute, now: datetime | None = None, timeout: float = SOURCE_TIMEOUT_SECONDS) -> dict:
+async def cached(key: str, compute, now: datetime | None = None, timeout: float = SOURCE_TIMEOUT_SECONDS,
+                 force: bool = False) -> dict:
     """{"computed_at", "value", "error"}: the cached entry while fresh, else a fresh
     computation, which is stored. An exception, or no answer within `timeout` seconds,
-    is stored as the entry's error."""
+    is stored as the entry's error. `force` recomputes even a fresh entry (the caller
+    has seen that the entry no longer answers the question, e.g. a changed signature)."""
     now = now or datetime.now(timezone.utc)
     cache = _load_cache()
     entry = cache.get(key)
-    if cache_fresh(entry, now):
+    if not force and cache_fresh(entry, now):
         return entry
     try:
         value = await asyncio.wait_for(compute(), timeout)
@@ -200,6 +212,45 @@ def _forecast(balances: dict | None, days: int) -> dict:
     return build_forecast(config, monarch, zoho, days=days, warn_missing=False)
 
 
+async def _books(sync_value: dict | None, now: datetime) -> tuple[dict | None, dict]:
+    """The books snapshot as the Source serves it (proposal §7.6): the file the cycle or
+    books-check wrote, read against the live uncategorized counts that sync_status already
+    fetched. Accounts at zero are cleared without a call; accounts whose count moved are
+    re-read from Zoho, once per (snapshot, counts) signature and at most every
+    CACHE_TTL_MINUTES, under the "books" cache key. Toast coverage is always live from
+    disk. Returns (snapshot or None, meta)."""
+    import books_status as bs
+    snap = bs.load_snapshot()
+    meta: dict[str, Any] = {"snapshot_at": None, "stale_accounts": [], "refreshed_accounts": [],
+                            "refresh_error": None, "live_counts": sync_value is not None}
+    if snap is None:
+        meta["note"] = "no snapshot yet: run task zoho:books-check (or the cycle); the books figures are left out until then"
+        return None, meta
+    meta["snapshot_at"] = snap.get("computed_at")
+    live = bs.live_counts(sync_value)
+    meta["live_counts"] = live is not None
+    snap, stale = bs.apply_live_counts(snap, live)
+    meta["stale_accounts"] = stale
+    if stale:
+        sig = bs.signature(snap, stale)
+        entry = _load_cache().get("books")
+        if not (cache_fresh(entry, now) and (entry.get("value") or {}).get("signature") == sig):
+            entry = await cached("books", lambda: asyncio.to_thread(bs.refresh_accounts, snap, stale, sig),
+                                 now, force=True)
+        if entry.get("value"):
+            refreshed = entry["value"].get("accounts") or {}
+            snap = bs.merge_refreshed(snap, refreshed)
+            meta["refreshed_accounts"] = sorted(refreshed)
+        meta["refresh_error"] = entry.get("error")
+    snap = {**snap, "toast": bs.toast_coverage(_toast_inputs(), now.date())}
+    return snap, meta
+
+
+def _toast_inputs() -> Path:
+    from toast import INPUTS_DIR
+    return INPUTS_DIR
+
+
 def _json(v: Any) -> str:
     return json.dumps(v, default=str)
 
@@ -213,17 +264,45 @@ logging.getLogger("gql").setLevel(logging.WARNING)
 
 
 @server.tool(description="The figures this Source reports: sync_errors (connections sync_status "
-             "finds broken or uncheckable) and days_to_shortfall (days until the payment forecast "
-             "first takes a bank account below zero; 30 when it never does in the 30-day horizon). "
+             "finds broken or uncheckable); days_to_shortfall (days until the payment forecast "
+             "first takes a bank account below zero; 30 when it never does in the 30-day horizon); "
+             "and the books' backlog in Zoho Books: oldest_unbooked_days (age of the oldest "
+             "uncategorized feed line on any live account), unmatched_merchants (uncategorized lines "
+             "no merchants.yaml pattern claims), unreconciled_months (complete months with no "
+             "reconciliation record on the live Mercury accounts) and toast_export_age_days (days "
+             "since the newest Toast payout export), whose as_of is when the books cycle last ran. "
              "A figure whose source cannot be read is left out.", structured_output=False)
 async def key_indicators() -> str:
     with contextlib.redirect_stdout(sys.stderr):
+        import books_status as bs
         now = datetime.now(timezone.utc)
         sync = await cached("sync_status", _sync_status)
         bal = await _balances()
         forecast = _forecast(bal["value"], HORIZON_DAYS) if bal["value"] is not None else None
         at = datetime.fromisoformat(bal["computed_at"]) if bal["value"] is not None else None
-        return _json(figures(sync["value"], forecast, now, forecast_at=at))
+        books, _meta = await _books(sync["value"], now)
+        return _json(figures(sync["value"], forecast, now, forecast_at=at, books=books, books_stamp=bs.read_stamp()))
+
+
+@server.tool(description="The books' backlog behind the four books figures, per live Zoho Books "
+             "account: uncategorized feed lines sorted into their remedy (toast: Mercury credits from "
+             "Toast awaiting their split deposit, fixed by the Toast export and dump; unmatched: lines "
+             "no merchants.yaml pattern claims, each with the line to add; agent: transfers and coded "
+             "lines the cycle books on its next run), the oldest line's date, book vs feed balance, "
+             "the last month with a reconciliation record, the months without one and whether the "
+             "first is blocked by an uncategorized line; plus Toast export coverage on disk, the "
+             "figures themselves and the cycle's last run. From the snapshot task zoho:books-check or "
+             "the cycle wrote, refreshed for accounts whose live uncategorized count has changed.",
+             annotations=READ_ONLY, structured_output=False)
+async def books_status() -> str:
+    with contextlib.redirect_stdout(sys.stderr):
+        import books_status as bs
+        now = datetime.now(timezone.utc)
+        sync = await cached("sync_status", _sync_status)
+        books, meta = await _books(sync["value"], now)
+        stamp = bs.read_stamp()
+        return _json({"as_of": stamp, "figures": bs.figures(books, now.date(), stamp),
+                      "snapshot": books, **meta})
 
 
 @server.tool(description="Which Monarch connections and Zoho Books bank feeds are disconnected, "

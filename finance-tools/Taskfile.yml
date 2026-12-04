@@ -247,6 +247,11 @@ tasks:
     cmds:
       - python toast_preview_dump.py 2026-01-01 {{.END | default "2026-12-31"}} .toast_preview_2026.json {{.CLI_ARGS}}
 
+  zoho:books-check:
+    desc: "The books' backlog as Clearspan sees it: uncategorized lines per live account sorted into their remedy, months without a reconciliation record, Toast export coverage; writes the snapshot the Source serves (.books_status.json), never the cycle stamp (-- --json | --no-write)"
+    cmds:
+      - python books_status.py {{.CLI_ARGS}}
+
   zoho:recon:
     desc: "Dry-run Mercury -> Zoho Books reconciliation (docs/zoho-books-recon-plan.md)"
     cmds:

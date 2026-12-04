@@ -118,7 +118,7 @@ def test_cached_turns_a_hung_source_into_an_error(tmp_path, monkeypatch):
     assert not m.cache_fresh(entry, NOW + timedelta(minutes=6)), "retried after the error TTL"
 
 
-@pytest.mark.parametrize("name", ["key_indicators", "sync_status", "payment_forecast", "upcoming_payments"])
+@pytest.mark.parametrize("name", ["key_indicators", "sync_status", "payment_forecast", "upcoming_payments", "books_status"])
 def test_tools_are_registered(name):
     tools = {t.name: t for t in asyncio.run(m.server.list_tools())}
     assert name in tools

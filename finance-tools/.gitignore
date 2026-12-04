@@ -16,4 +16,6 @@ forecast_preview.html
 data/categorize/runs/
 data/fees/
 .clearspan_source_cache.json
+.books_status.json
+.books_cycle_last_run
 data/toast/
