@@ -117,6 +117,7 @@ merchants:
   - {pattern: "Harbor Freight Tools", account: "6140"}   # Equipment & Tools
   - {pattern: "Zoho Corporation",     account: "6340"}   # Software & Web (Zoho Books)
   - {pattern: "Cloudflare",           account: "6340"}   # Software & Web (domains / DNS)
+  - {pattern: "Heygen Technology",    account: "6340"}   # Software & Web (HeyGen AI video; 4613, 2026-11)
   - {pattern: "Mail Xpress",          account: "6270"}   # Postage and Delivery
 
 # Mercury accounts with no bank feed in Zoho Books.
@@ -148,7 +149,7 @@ zoho_feed_only_accounts:
   - bank_account: "LFCU: Savings"                    # Zoho "LFCU Share Savings ••3617" 1622286000000207090
     kind: bank
     opened: "2026-03-04"
-  - bank_account: "Wells: Signify Business (4637)"   # Zoho 1622286000000207157, feed-linked 2026-10-17; never used (operator), 0 lines
+  - bank_account: "Wells: Signify Business (4637)"   # Zoho 1622286000000207157, feed-linked 2026-10-17; first charges 2026-11 (B.K. Miller, Restaurantstore)
     kind: credit_card
 
 # description substring -> the other account of the transfer (short bank name)
@@ -199,6 +200,9 @@ boa_merchants:
   - {pattern: "ZOHODISTRIB",              account: "6340"}   # PayPal descriptor for Zoho (feed guessed payee "Zohaib"); $8/mo — review
   - {pattern: "Angel Mechanic",           account: "6440"}   # Vehicle Expense (Ram 2018 maintenance, Zelle)
   - {pattern: "VERIZON WIRELESS",         account: "6390"}   # Telephone and Internet
+  - {pattern: "Verizon",                  account: "6390"}   # Telephone and Internet (feed payee form; a 3.92 credit on 1778, 2026-11)
+  - {pattern: "B.K. Miller",              account: "5000"}   # Cost of Goods Sold: meats (Wells Signify 4637, first charge 2026-11)
+  - {pattern: "Restaurantstore",          account: "5200"}   # COGS - Supplies: The Restaurant Store by its card descriptor (Wells 4637)
   - {pattern: "PROG CASUALTY",            account: "6210"}   # Progressive by its ACH descriptor (bank rules see only the description)
   - {pattern: "GOOGLE *Worksp",           account: "6340"}   # Google Workspace by its card descriptor
   # --- operator answers 2026-10-17 ---
