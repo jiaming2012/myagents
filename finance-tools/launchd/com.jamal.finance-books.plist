@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.jamal.finance-books</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/jamal/miniconda3/bin/python3</string>
+        <string>/Users/jamal/projects/myagents/finance-tools/books_cycle.py</string>
+        <string>--daily-guard</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/jamal/projects/myagents/finance-tools</string>
+    <!-- The books agent (docs/books-indicators-proposal.md §4): fires DAILY at 07:30 and
+         at login; the script's daily guard skips a run under 20 hours after the last one.
+         launchd drops a calendar trigger missed while powered off (it only catches up
+         after sleep), so a daily trigger + guard makes a missed morning self-heal on the
+         next login. The cycle's end stamp is what Clearspan reads as the agent's last
+         run; the health email at 08:00 reads the snapshot this run wrote. -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>7</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/Users/jamal/Library/Logs/finance-books.log</string>
+    <key>StandardErrPath</key>
+    <string>/Users/jamal/Library/Logs/finance-books.log</string>
+</dict>
+</plist>

@@ -18,4 +18,5 @@ data/fees/
 .clearspan_source_cache.json
 .books_status.json
 .books_cycle_last_run
+data/reports/
 data/toast/

@@ -23,7 +23,10 @@ def cli() -> None:
               help="Payout range start (default: day after the latest payout zip).")
 @click.option("--to", "to_date", type=_DATE, default=None, help="Payout range end (default: today).")
 @click.option("--inputs-dir", type=click.Path(file_okay=False, path_type=Path), default=INPUTS_DIR, hidden=True)
-def export(from_date, to_date, inputs_dir):
+@click.option("--no-window", is_flag=True, default=False,
+              help="Never open a browser window: a login the credentials cannot complete exits 3 at once "
+                   "(for unattended runs; TOAST_EXPORT_NO_WINDOW=1 does the same).")
+def export(from_date, to_date, inputs_dir, no_window):
     """Download Toast payout-overview + per-day sales-summary zips.
 
     Skips files already present; opens a browser only when something is
@@ -33,7 +36,8 @@ def export(from_date, to_date, inputs_dir):
     from toast.export import run_export
 
     code = run_export(inputs_dir, from_date.date() if from_date else None,
-                      to_date.date() if to_date else None, say=click.echo)
+                      to_date.date() if to_date else None, say=click.echo,
+                      allow_window=False if no_window else None)
     sys.exit(code)
 
 
