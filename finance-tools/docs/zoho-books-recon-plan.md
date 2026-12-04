@@ -27,7 +27,7 @@ Cap1, NavyFed, Chase Ink, Mercury personal) are phase 2 and reuse the same mecha
 |---|---|---|
 | Zoho OAuth client (API console) | `finance-tools/.env` → `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET` | Used today by `zoho_calendar_payments.py`; same client can mint a Books token |
 | Zoho datacenter | US | token URL `https://accounts.zoho.com/oauth/v2/token` → API root `https://www.zohoapis.com/books/v3` |
-| Mercury API token | `MERCURY_API_TOKEN` in `~/projects/yumyums/accounting/xero/.env` (read as fallback by `mercury_precode.py`) | the `MERCURY_BUSINESS/PERSONAL_API_KEY` pair in `finance-tools/.env` is dead (401) |
+| Mercury API token | `MERCURY_API_TOKEN` in `finance-tools/.env` (until 2026-12-03 it lived in the toast_xero checkout's `.env`) | the `MERCURY_BUSINESS/PERSONAL_API_KEY` pair in `finance-tools/.env` is dead (401) |
 | Mercury account ids | `finance-tools/merchants.yaml` → `accounts:` | 4613 `9553aae6-…`, 5396 `739dbde6-…`, 7818 `955515ac-…` |
 | Classification rules | `finance-tools/merchants.yaml` → `skip:`, `transfers:`, `merchants:` | pattern → Xero account **code**; reuse verbatim, only the target id changes |
 | Mercury fetch + classify code | `finance-tools/mercury_precode.py` (`fetch_mercury`, `classify`, `merchant_name`) | copy the functions, swap the Xero sink for a Zoho sink |

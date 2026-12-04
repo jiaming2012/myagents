@@ -1,7 +1,7 @@
-"""Dump toast_xero's previewed deposits (per Mercury credit, with Xero-coded
-line items) to JSON for zoho_books_recon.py. Read-only apart from toast_xero's
-own Mercury cache. Needs the toast_xero checkout at ~/projects/yumyums/accounting/xero
-with its inputs/ exports present (`task toast:export` there to add sales days).
+"""Dump the Toast module's previewed deposits (per Mercury credit, with coded
+line items) to JSON for zoho_books_recon.py. Read-only apart from the module's
+own Mercury cache. Reads the Toast exports in toast.INPUTS_DIR
+(`task zoho:toast-export` adds sales days).
 
 Before collecting, payout zips whose rows Toast had not yet marked SENT are
 re-exported (toast_payout_status.py) — a CAPTURED row is not final and makes the
@@ -10,13 +10,11 @@ deposit carries `payout_status` (worst Status over its payout rows).
 
 Usage: python toast_preview_dump.py FROM TO OUT.json [--no-refresh]   (see `task zoho:toast-dump`)"""
 import json
-import os
 import sys
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-REPO = Path.home() / "projects/yumyums/accounting/xero"
 fd, td, out = date.fromisoformat(sys.argv[1]), date.fromisoformat(sys.argv[2]), Path(sys.argv[3]).resolve()
 flags = set(sys.argv[4:])
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,11 +23,8 @@ import toast_payout_status as tps  # noqa: E402
 if "--no-refresh" not in flags:
     tps.refresh_provisional()
 statuses = tps.status_index()
-sys.path.insert(0, str(REPO))
-os.chdir(REPO)  # toast_xero resolves inputs/ relative to its package
-
-from toast_xero import mapping as mapping_mod  # noqa: E402
-from toast_xero.preview import collect  # noqa: E402
+from toast import mapping as mapping_mod  # noqa: E402
+from toast.preview import collect  # noqa: E402
 
 m = mapping_mod.load()
 try:
@@ -61,7 +56,7 @@ for d in res.deposits:
         "split_remainder": d.split_remainder,
         "has_problems": d.has_problems,
         "unmapped": [[c, str(a)] for c, a in d.unmapped],
-        "line_items": [{"category": li.category, "code": li.xero_code, "amount": str(li.amount)}
+        "line_items": [{"category": li.category, "code": li.account_code, "amount": str(li.amount)}
                        for li in d.line_items if li.amount != Decimal("0")],
     })
 summary = {

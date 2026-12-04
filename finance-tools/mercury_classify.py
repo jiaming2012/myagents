@@ -10,7 +10,7 @@ posted the same classification into Xero; Zoho Books replaced Xero and the
 pre-coder and its launchd agent were retired.)
 
 Mercury auth: MERCURY_API_TOKEN, read from finance-tools/.env or, as fallback,
-the toast_xero checkout's .env (~/projects/yumyums/accounting/xero/.env).
+finance-tools/.env.
 """
 import os
 import sys
@@ -22,7 +22,6 @@ from dotenv import load_dotenv
 HERE = Path(__file__).parent
 load_dotenv(HERE / ".env")
 load_dotenv(HERE.parent / ".env")
-load_dotenv(Path.home() / "projects/yumyums/accounting/xero/.env")  # toast_xero checkout
 
 MERCURY_API = "https://api.mercury.com/api/v1"
 
@@ -33,7 +32,7 @@ MERCURY_API = "https://api.mercury.com/api/v1"
 def fetch_mercury(account_id, start, end):
     token = os.getenv("MERCURY_API_TOKEN")
     if not token:
-        sys.exit("MERCURY_API_TOKEN not set (finance-tools/.env or the toast_xero checkout's .env)")
+        sys.exit("MERCURY_API_TOKEN not set (finance-tools/.env)")
     headers = {"Authorization": f"Bearer {token}"}
     txns, offset = [], 0
     while True:

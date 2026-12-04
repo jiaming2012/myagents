@@ -11,7 +11,7 @@ or matches the line:
                          the other side's feed line is matched to it
   spend / refund      -> expense (or expense refund) to the merchants.yaml code
   owner draw (3200)   -> owner drawings / contribution
-  Toast payout        -> journal per Mercury credit with toast_xero's split lines
+  Toast payout        -> journal per Mercury credit with the Toast module's split lines
                          (approach A: match feed line to the journal;
                           approach B: deposit to 1320 clearing + journal from 1320)
   unmatched merchant  -> left uncategorized, listed for review
@@ -28,8 +28,7 @@ Usage:
     python zoho_books_recon.py --reconcile             # monthly reconciliation records
 
 Credentials: ZOHO_CLIENT_ID/SECRET, ZOHO_BOOKS_REFRESH_TOKEN, ZOHO_BOOKS_ORG_ID
-in finance-tools/.env; MERCURY_API_TOKEN from finance-tools/.env or the yumyums
-toast_xero checkout's .env (same fallback as mercury_classify.py).
+and MERCURY_API_TOKEN in finance-tools/.env.
 """
 import argparse
 import json
@@ -53,7 +52,6 @@ HERE = Path(__file__).parent
 DATA_DIR = Path(os.getenv("FINANCE_TOOLS_DATA", HERE))
 load_dotenv(DATA_DIR / ".env")
 load_dotenv(HERE / ".env")
-load_dotenv(Path.home() / "projects/yumyums/accounting/xero/.env")
 
 import mercury_classify as mp  # noqa: E402  (classify, merchant_name, fetch_mercury)
 
@@ -379,18 +377,18 @@ def load_toast(path):
 
 
 def toast_flag_reason(dep):
-    """Why toast_xero could not balance this deposit, and what clears it."""
+    """Why the Toast preview could not balance this deposit, and what clears it."""
     status = dep.get("payout_status")
     if status and status != "SENT":
         return (f"payout row was still {status} in Toast when exported (not final): "
                 f"task zoho:toast-dump re-exports it once Toast has sent it")
     if dep.get("unmapped"):
-        return f"unmapped Toast categories {dep['unmapped']}: add them to toast_xero config/mapping.yaml"
-    return "sales-day figures disagree with the payout row: task preview in the toast_xero checkout for that day"
+        return f"unmapped Toast categories {dep['unmapped']}: add them to toast_mapping.yaml"
+    return "sales-day figures disagree with the payout row: task zoho:toast-preview -- --from <day> --to <day>"
 
 
 def pair_toast(toast_txns, deposits):
-    """Mercury TOAST credits -> toast_xero deposits by (bank date, amount)."""
+    """Mercury TOAST credits -> previewed Toast deposits by (bank date, amount)."""
     idx = defaultdict(list)
     for dep in deposits:
         idx[(dep["bank_credit_date"] or dep["settle_date"], money(dep["total_payouts"]))].append(dep)
@@ -478,7 +476,7 @@ def categorize_generic(z, line, ttype, from_id, to_id, t, name, account_id=None)
 
 
 def journal_lines(dep, by_code, bank_or_clearing_id, total):
-    """toast_xero line items -> Zoho journal lines. Positive amounts credit the
+    """Toast deposit line items -> Zoho journal lines. Positive amounts credit the
     account (sales, tax, tips), negative amounts debit it (fees, cash, discounts)."""
     items = [{"account_id": bank_or_clearing_id, "debit_or_credit": "debit", "amount": float(total),
               "description": "Toast payout"}]
@@ -1059,7 +1057,7 @@ def main():
     ap.add_argument("--apply", action="store_true", help="write to Zoho (default: dry run)")
     ap.add_argument("--start", default=START_DEFAULT)
     ap.add_argument("--end", default=date.today().isoformat())
-    ap.add_argument("--toast", help="toast_xero deposits JSON (from the toast dump)")
+    ap.add_argument("--toast", help="previewed Toast deposits JSON (task zoho:toast-dump)")
     ap.add_argument("--spike", action="store_true", help="S-1: only two Toast payouts (one clean, one split)")
     ap.add_argument("--toast-approach", choices=["A", "B"], default="A",
                     help="A = journal on the bank account + match; B = deposit to 1320 + journal from 1320")
@@ -1166,7 +1164,7 @@ def main():
     toast_map, toast_missing = pair_toast([t for _, t, _ in toast_txns], deposits) if deposits else ({}, [t for _, t, _ in toast_txns])
     toast_flagged = {i: d for i, d in toast_map.items() if d["has_problems"]}
     toast_map = {i: d for i, d in toast_map.items() if not d["has_problems"]}
-    log(f"## Toast payouts: {len(toast_txns)} Mercury credits, {len(toast_map)} with a clean toast_xero deposit, "
+    log(f"## Toast payouts: {len(toast_txns)} Mercury credits, {len(toast_map)} with a clean Toast deposit, "
         f"{len(toast_flagged)} with a deposit that does not balance, {len(toast_missing)} without (both left uncategorized)")
     if args.spike:
         clean = next((t for _, t, _ in toast_txns if t["id"] in toast_map and not toast_map[t["id"]]["split_remainder"]), None)
@@ -1263,14 +1261,14 @@ def main():
         for name, (n, s) in sorted(agg.items(), key=lambda kv: -kv[1][0]):
             log(f"- {name}: {n} txns, net {s}   # suggested: - {{pattern: \"{name[:30]}\", account: \"????\"}}")
     if toast_flagged:
-        log(f"\n### Toast credits whose toast_xero deposit does not balance ({len(toast_flagged)}) — left uncategorized")
+        log(f"\n### Toast credits whose Toast deposit does not balance ({len(toast_flagged)}) — left uncategorized")
         for _, t, _ in toast_txns:
             dep = toast_flagged.get(t["id"])
             if dep:
                 log(f"- {eastern_date(t['postedAt'])} {t['amount']:>10.2f}  split sums {dep['signed_sum']}, "
                     f"off by {dep['unreconciled_diff']}: {toast_flag_reason(dep)}")
     if toast_missing:
-        log(f"\n### Toast credits without a toast_xero deposit ({len(toast_missing)})")
+        log(f"\n### Toast credits without a Toast deposit ({len(toast_missing)})")
         for t in toast_missing[:40]:
             log(f"- {eastern_date(t['postedAt'])} {t['amount']:>10.2f}  "
                 f"(export the payout + sales day: task zoho:toast-export -- --from <day after the last payout export>, then task zoho:toast-dump)")

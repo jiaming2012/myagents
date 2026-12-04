@@ -228,13 +228,22 @@ tasks:
       - python zoho_balances.py
 
   zoho:toast-export:
-    desc: "Download new Toast sales days into the toast_xero checkout (opens a browser for the Toast login when needed): task zoho:toast-export -- --from YYYY-MM-DD [--to YYYY-MM-DD]"
-    dir: "{{.HOME}}/projects/yumyums/accounting/xero"
+    desc: "Download new Toast payout + sales-day zips into data/toast/ (headless; opens a browser only when Toast wants a login): task zoho:toast-export -- --from YYYY-MM-DD [--to YYYY-MM-DD]"
     cmds:
-      - task toast:export -- {{.CLI_ARGS}}
+      - python -m toast export {{.CLI_ARGS}}
+
+  zoho:toast-preview:
+    desc: "Print the previewed deposit split for every Mercury Toast credit in a range: task zoho:toast-preview -- --from YYYY-MM-DD --to YYYY-MM-DD"
+    cmds:
+      - python -m toast preview {{.CLI_ARGS}}
+
+  zoho:toast-test:
+    desc: "Unit tests for the Toast module (export planning, parsers, deposit builder, preview, Mercury matching), no network"
+    cmds:
+      - python -m pytest tests/test_toast_*.py -q
 
   zoho:toast-dump:
-    desc: "Dump toast_xero's previewed payout splits for 2026 to .toast_preview_2026.json; first re-exports any payout file Toast had not marked SENT (task zoho:toast-dump -- --no-refresh to skip)"
+    desc: "Dump the Toast module's previewed payout splits for 2026 to .toast_preview_2026.json; first re-exports any payout file Toast had not marked SENT (task zoho:toast-dump -- --no-refresh to skip)"
     cmds:
       - python toast_preview_dump.py 2026-01-01 {{.END | default "2026-12-31"}} .toast_preview_2026.json {{.CLI_ARGS}}
 

@@ -7,3 +7,5 @@ pytest
 tabulate
 python-dateutil
 mcp>=2,<3
+click
+playwright
