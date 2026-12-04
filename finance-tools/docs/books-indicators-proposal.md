@@ -280,3 +280,18 @@ side, not the feed side.
 Sign-off list (amends §6): the four names and units; the levels **7, 1, 1, 7**; the
 07:30 schedule; whether `toast_export_age_days` is wanted; and **whether the cycle
 writes the figures or the Source keeps the live hourly check**.
+
+### 7.5 Author's response, 2026-12-04
+
+Accepted as written: 7.1 in full (the levels 7, 1, 1, 7; `as_of` from the cycle's end
+stamp; the reconnect in step 3) and 7.2's Zoho-only gate, derived year and `fake_txn`
+adapter. On the open choice, the author's recommendation is also to **let the cycle write
+the figures**: the ring is a 7-day rule, the remedy ends in a cycle run anyway, and it
+removes every Zoho call from the Source's path.
+
+One correction to 7.2's "`--to yesterday`, for the right reason": both reasons hold.
+`set_custom_range` in `toast/export.py` raises when the date picker's text does not read
+"Custom", and Toast labels a same-day range "Today" (observed 2026-11-17, recorded in the
+session notes rather than the runbook). So a same-day export does fail, and the
+`default_from` argument is the second reason to export through yesterday. The runbook's
+`--to <today>` line should change with the cycle.
