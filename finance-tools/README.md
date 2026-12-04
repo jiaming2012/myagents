@@ -389,6 +389,26 @@ because Clearspan polls every 5 minutes. Secrets, the Monarch session and the ca
 are found through `FINANCE_TOOLS_DATA` like every other command here. The tools' own
 stdout is redirected to stderr while they run, since stdout is the protocol.
 
+### Monarch Source
+
+`monarch_server.py` is a second Source, and so a second Dashboard in Clearspan, for one
+question: is Monarch Money in good order? Register it with command `python`, arguments
+`monarch_server.py`, and this directory. `task mcp:monarch` runs it by hand;
+`task mcp:monarch:test` runs its unit tests.
+
+| Tool | What it does | Read-only |
+|------|--------------|-----------|
+| `key_indicators` | `uncategorized_transactions`: transactions in Monarch's own Uncategorized category, all time, as the app's filter counts them; `hours_since_sync`: hours since the newest sync on any live linked account, whose `as_of` is that sync, so Clearspan's Run Limit judges the sync itself; `unsynced_accounts`: live linked accounts disconnected, needing re-authentication, or not synced in 24 hours | — |
+| `unsynced_accounts` | The accounts behind that figure, oldest sync first, each with its reason, last sync and the fix | yes |
+| `uncategorized_transactions` | The newest 1–100 uncategorized transactions with the category's total | yes |
+
+Live means not parked: manual, hidden, deactivated and sync-disabled accounts are left
+out, `sync_status`'s reading. The account list is the one `sync_status` caches for 30
+minutes in `.sync_status_cache.json`, shared with the Finance Source, so the two Sources
+cost one Monarch call between them; the uncategorized count is cached the same way in
+`.monarch_source_cache.json`. The same decisions as above apply: a figure whose source
+cannot be read is left out, and stdout is redirected while Monarch is asked.
+
 ## Exit Codes
 
 The forecast uses exit codes for scripting:
