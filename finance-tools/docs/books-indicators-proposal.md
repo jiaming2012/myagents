@@ -1,7 +1,9 @@
 # Proposal — the books' backlog as Key Indicators, and the agent that works it down
 
-Status: proposal, 2026-12-04. Decides what the finance Source reports to Clearspan about
-Zoho Books, how the figures are computed and what they cost, and who acts on them.
+Status: proposal, 2026-12-04; reviewed against the code the same day — corrections in §7, an
+addendum that amends §2, §4 and §6 where the two disagree. Decides what the finance Source
+reports to Clearspan about Zoho Books, how the figures are computed and what they cost, and
+who acts on them.
 Companions: `zoho-books-runbook.md` (the cycle this automates), clearspan ADR 0019
 (a Threshold is a level crossed in a direction), ADR 0029 (a watch judges when the
 Source's agent last ran), ADR 0001 (Automation is parked).
@@ -163,3 +165,118 @@ figures through its own MCP server, no code.
 
 Sign-off needed from the Operator on: the four names and units, the default levels, the
 07:30 schedule, and whether `toast_export_age_days` is wanted.
+
+## 7. Addendum — review against the code, 2026-12-04
+
+The body above stands as proposed. This section records what a read of clearspan's
+ADRs and source, `mcp_server.py`, `sync_status.py`, `zoho_books_recon.py`, the Toast
+module and the Taskfile changed, and amends the earlier sections where they disagree.
+Where the two conflict, this section wins.
+
+### 7.1 Corrections that change the design
+
+**A Threshold of zero is no rule (amends §2's default rules).** ADR 0019 point 4: a
+Threshold of zero is "no level", and with direction `above` the rule fires at
+`figure >= threshold`. So "above 0" cannot be set. The defaults become:
+
+| figure | default rule |
+|---|---|
+| `oldest_unbooked_days` | above 7 (unchanged) |
+| `unmatched_merchants` | **above 1** — fires at one or more lines |
+| `unreconciled_months` | **above 1** — fires at one or more months |
+| `toast_export_age_days` | above 7 (unchanged) |
+
+**`as_of` is the cycle's end time, not the check's (amends §2 and resolves its conflict
+with §4).** §2 said every figure carries the moment the books check ran; §4 said the
+cycle's end time is what `as_of` reports, so a dead launchd job shows as "Agent Run
+Overdue" within a day. Only the second delivers that: under the first, the Source's
+hourly check keeps `as_of` fresh whether or not the cycle ever runs, and the Run Limit
+never fires. ADR 0029 defines `as_of` as when the Source's *agent* last ran, and the
+agent here is `task zoho:cycle`. Decided:
+
+- `task zoho:cycle` writes its end time to `DATA_DIR/.books_cycle_last_run` on every
+  exit — gate stop, API-cap stop and clean finish alike. A cycle that ran and stopped
+  at the cap still ran; the figures say what it left.
+- The four books figures carry that stamp as `as_of`. `sync_errors` keeps `checked_at`,
+  since no agent stands behind it.
+- No stamp yet (before the first cycle) means the figures carry no `as_of`, which
+  Clearspan shows as an unknown last run, per ADR 0029 point 1. Nothing is invented.
+
+**Recommended simplification, for sign-off: the cycle writes the figures; the Source
+serves them.** With `as_of` tied to the cycle, the hourly Zoho check in §2 buys little:
+a 7-day ring does not need hourly resolution, and the Operator's remedy for a red ring
+(a `merchants.yaml` line, then rules and apply) ends by re-running the cycle anyway. If
+the cycle computes `books_status` at its end from the data it already fetched and writes
+it beside the stamp, then:
+
+- the Source's books figures and `books_status` tool read one JSON file — zero Zoho
+  calls, no 60-minute TTL, and §2's cost table and its "first lever is the TTL" line
+  fall away;
+- the figures refresh daily at 07:30 and whenever the cycle is hand-run;
+- step 1 of §6 shrinks to the pure functions plus a file read.
+
+The trade is that a line the Operator categorizes in the Zoho UI by hand does not clear
+the ring until the next cycle. The proposal recommends taking the trade; the Operator
+decides. If the live check is kept instead, §2 stands with the `as_of` change above.
+
+**New figures need a reconnect (amends §6 step 3).** Clearspan spawns one watch per
+figure name when a Source's capabilities arrive (`watches.go`, on `CAPABILITIES_SENT`),
+capabilities are asked at link establishment, and a report whose name no watch carries
+is dropped (handbook decisions: "Name each report"). The capability call is one
+`key_indicators` call, and a figure left out at that instant gets no watch until the
+next reconnect. Step 3 therefore begins: restart the finance Source's link, confirm six
+figures on the Dashboard, then `set_threshold` ×4. `set_run_limit` is optional — a new
+watch already starts with a day.
+
+### 7.2 Corrections to the agent (§4)
+
+**Gate on Zoho only.** `sync-status:gate` exits 1 on any broken connection, Monarch
+included, and Monarch logins break often for reasons that have nothing to do with the
+books. Step 1 of the cycle becomes `python sync_status.py --fail-on error --source zoho`
+(the flag exists). A Monarch outage stays `sync_errors`' business.
+
+**Derive the year.** `zoho:toast-dump` pins `2026-01-01` → `2026-12-31` and
+`.toast_preview_2026.json`; the recon pins `START_DEFAULT = "2026-01-01"`. A hand-run
+cycle survives that; a daily job starting four weeks before year end does not. Step 2
+of §6 derives the year (and the preview file name) from today's date, with the recon's
+start staying the ledger's opening year until a 2027 opening is decided.
+
+**`--to yesterday`, for the right reason.** Nothing in the code or runbook mentions a
+failing "Today" label; the runbook's own cycle passes `--to <today>`. The reason to
+export through yesterday is `default_from`: an export through today writes a partial
+sales-day zip for today, the next run's default `--from` starts the day after it, and
+today's day is never pulled again. §4 step 2 keeps `--to <yesterday>` with this reason.
+
+**Classifying Mercury feed lines without Mercury.** `mercury_classify.classify` takes
+Mercury transactions, not Zoho feed lines. The recon already shapes a feed line as a
+transaction with `fake_txn` (built for the feed-only accounts) so `categorize_*` and
+`ref()` work unchanged; `unmatched_merchants` and `books_status` use the same adapter
+for the Mercury accounts, and `classify_feed` as written for the feed-only ones. Before
+relying on "description carries `TOAST`" for the Toast bucket (§3), confirm it on a real
+uncategorized Mercury feed line; the recon today spots Toast credits on the Mercury
+side, not the feed side.
+
+### 7.3 Noted, no change
+
+- A month blocked by an uncategorized line turns both `oldest_unbooked_days` and
+  `unreconciled_months` red for one cause. §3's breakdown names the blocking line, so
+  this stands; the sign-off should know two red rings can mean one fix.
+- Confirmed as described: `uncategorized_transactions` on the bank accounts list and
+  the slim shape `sync_status` keeps (id, type, active, count); `filter_by=
+  Status.Uncategorized` with date sort; `/bankaccounts/{id}/reconciliations` already
+  used by `reconcile()`; code 45 cap handling with state saved; every Taskfile target
+  named in §4; the `--report` argument; exit 3 on an auth timeout; `--no-window` not yet
+  existing; `set_threshold` / `set_run_limit` with the parameters given; `data/toast/`
+  ignored by the repo, `data/reports/` not yet.
+
+### 7.4 Estimates (amends §6)
+
+| step | change |
+|---|---|
+| 1 | smaller if the cycle writes the figures: pure functions over a JSON file, no Zoho client in the Source |
+| 2 | adds the end-time stamp, the Zoho-only gate, the derived year, and (if taken) the `books_status` write at the cycle's end — still half a day |
+| 3 | adds the reconnect and the six-figure check — still an hour |
+
+Sign-off list (amends §6): the four names and units; the levels **7, 1, 1, 7**; the
+07:30 schedule; whether `toast_export_age_days` is wanted; and **whether the cycle
+writes the figures or the Source keeps the live hourly check**.
