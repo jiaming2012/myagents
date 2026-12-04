@@ -112,6 +112,9 @@ statement import (one call), and not re-running what the checkpoint already cove
 
 ## 7. State as of 2026-10-16 and open items
 
+**Proposed 2026-12-04:** the books' backlog as Clearspan Key Indicators and `task zoho:cycle`
+as a daily launchd agent — `books-indicators-proposal.md`.
+
 **2026-11-16 catch-up (Oct 16 → Nov 16):** Mercury transfers (19) and coded spends (6)
 posted, 5396 and 7818 = bank, October records posted for both; BoA 1778 / 2119 and
 LFCU = feed (19 writes); 17 new bank rules (11 Mercury, 3 BoA, plus the 5 merchants
