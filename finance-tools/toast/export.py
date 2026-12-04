@@ -1,4 +1,4 @@
-"""Browser-driven Toast report export into inputs/ (task toast:export).
+"""Browser-driven Toast report export into inputs/ (task zoho:toast-export).
 
 Plan from what inputs/ already holds, log in only when Toast asks, download
 through the report pages under the canonical filenames the parsers expect,
@@ -40,6 +40,16 @@ SALES_SUMMARY_URL = f"{TOAST_ADMIN}/reports/sales/sales-summary"
 LOGIN_URL_MARKERS = ("/login", "auth.toasttab.com", "identity.toasttab.com")
 ADMIN_URL_GLOB = "**/restaurants/admin/**"
 
+# Toast signs in through Auth0's universal login (auth.toasttab.com/u/login/...):
+# a username page, then a password page, each with one "Continue" submit. With
+# TOAST_USERNAME / TOAST_PASSWORD in finance-tools/.env the export fills them
+# itself, headless (observed 2026-12-03: no MFA challenge followed). Anything Toast
+# asks beyond that (a code, a CAPTCHA, a wrong password) falls back to the window.
+USERNAME_FIELD, PASSWORD_FIELD = "#username", "#password"
+CONTINUE_BUTTON = "button[name=action][type=submit]"
+USERNAME_ENV, PASSWORD_ENV = "TOAST_USERNAME", "TOAST_PASSWORD"
+CREDENTIAL_LOGIN_TIMEOUT_S = 60
+
 SALES_PICKER_TESTID = "DateRangePicker-button"
 PAYOUTS_PICKER_TESTID = "undefined-date-range-picker-button"
 CUSTOM_DATE_BUTTON = "Custom date"
@@ -75,6 +85,7 @@ LOGIN_INSTRUCTION = (
     "→ Browser open — log in to Toast (email, password, MFA) in that window; "
     "I'll continue automatically."
 )
+CREDENTIAL_INSTRUCTION = f"→ Toast wants a login — signing in headless as {USERNAME_ENV}."
 
 
 class PreflightError(Exception):
@@ -265,10 +276,37 @@ def session_is_live(page, url: str) -> bool:
     return not is_login_url(page.url)
 
 
-def ensure_logged_in(page, url: str, say: Callable[[str], None], timeout_s: int = AUTH_TIMEOUT_S) -> None:
-    """Navigate; if Toast redirects to login, tell the operator once and wait."""
+def credentials() -> tuple[str, str] | None:
+    """(username, password) from the environment, or None when either is missing."""
+    username, password = os.getenv(USERNAME_ENV), os.getenv(PASSWORD_ENV)
+    return (username, password) if username and password else None
+
+
+def login_with_credentials(page, username: str, password: str, say: Callable[[str], None],
+                           timeout_s: int = CREDENTIAL_LOGIN_TIMEOUT_S) -> bool:
+    """Fill Auth0's username then password page. True when the admin page follows;
+    False (page left where Toast stopped) when Toast still wants something."""
+    say(CREDENTIAL_INSTRUCTION)
+    try:
+        page.fill(USERNAME_FIELD, username, timeout=CONTROL_TIMEOUT_MS)
+        page.click(CONTINUE_BUTTON, timeout=CONTROL_TIMEOUT_MS)
+        page.fill(PASSWORD_FIELD, password, timeout=CONTROL_TIMEOUT_MS)
+        page.click(CONTINUE_BUTTON, timeout=CONTROL_TIMEOUT_MS)
+        page.wait_for_url(ADMIN_URL_GLOB, timeout=timeout_s * 1000)
+    except Exception as e:
+        say(f"   headless login did not reach the admin page ({_short(e)}).")
+        return False
+    return not is_login_url(page.url)
+
+
+def ensure_logged_in(page, url: str, say: Callable[[str], None], timeout_s: int = AUTH_TIMEOUT_S,
+                     creds: tuple[str, str] | None = None) -> None:
+    """Navigate; if Toast redirects to login, fill the credentials when given, then
+    tell the operator once and wait for whatever Toast still asks (MFA, CAPTCHA)."""
     page.goto(url, wait_until="load", timeout=CONTROL_TIMEOUT_MS)
     if not is_login_url(page.url):
+        return
+    if creds and login_with_credentials(page, *creds, say):
         return
     say(LOGIN_INSTRUCTION)
     try:
@@ -419,21 +457,25 @@ def run_export(
     failures: list[Problem] = []
     profile = profile or profile_dir()
     try:
-        # Headless first: a valid session means no window ever opens.
+        # Headless first: a valid session, or one the credentials can open, means
+        # no window ever opens.
+        creds = credentials()
         with _session(session_factory, profile, headless=True) as page:
             live = session_is_live(page, PAYOUTS_URL)
+            if not live and creds:
+                live = login_with_credentials(page, *creds, say)
             if live:
                 failures = _download_all(page, inputs_dir, plan, say)
         if not live:
-            # Toast wants a login: that needs a visible window, once.
+            # Toast wants more than the credentials: that needs a visible window, once.
             with _session(session_factory, profile, headless=False) as page:
-                ensure_logged_in(page, PAYOUTS_URL, say)
+                ensure_logged_in(page, PAYOUTS_URL, say, creds=creds)
             with _session(session_factory, profile, headless=True) as page:
                 if not session_is_live(page, PAYOUTS_URL):
                     raise AuthTimeout("login did not persist into the export profile")
                 failures = _download_all(page, inputs_dir, plan, say)
     except AuthTimeout as e:
-        say(f"AUTH: {e}. Rerun `task toast:export` and finish the Toast login in the window.")
+        say(f"AUTH: {e}. Rerun `task zoho:toast-export` and finish the Toast login in the window.")
         return 3
 
     problems = verify_plan(inputs_dir, plan)
