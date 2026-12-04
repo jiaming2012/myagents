@@ -243,9 +243,16 @@ tasks:
       - python -m pytest tests/test_toast_*.py -q
 
   zoho:toast-dump:
-    desc: "Dump the Toast module's previewed payout splits for 2026 to .toast_preview_2026.json; first re-exports any payout file Toast had not marked SENT (task zoho:toast-dump -- --no-refresh to skip)"
+    desc: "Dump the Toast module's previewed payout splits for this year to .toast_preview_<year>.json; first re-exports any payout file Toast had not marked SENT (task zoho:toast-dump -- --no-refresh to skip)"
+    vars:
+      YEAR: '{{now | date "2006"}}'
     cmds:
-      - python toast_preview_dump.py 2026-01-01 {{.END | default "2026-12-31"}} .toast_preview_2026.json {{.CLI_ARGS}}
+      - python toast_preview_dump.py {{.YEAR}}-01-01 {{.END | default (print .YEAR "-12-31")}} .toast_preview_{{.YEAR}}.json {{.CLI_ARGS}}
+
+  zoho:cycle:
+    desc: "The books agent: the whole weekly cycle unattended — Zoho-only gate, Toast export through yesterday (no window), dump, recon apply, month-end records, feed-only apply + records, books-check; reports to data/reports/; stamps .books_cycle_last_run (-- --dry-run | --skip export,dump)"
+    cmds:
+      - python books_cycle.py {{.CLI_ARGS}}
 
   zoho:books-check:
     desc: "The books' backlog as Clearspan sees it: uncategorized lines per live account sorted into their remedy, months without a reconciliation record, Toast export coverage; writes the snapshot the Source serves (.books_status.json), never the cycle stamp (-- --json | --no-write)"
@@ -254,14 +261,18 @@ tasks:
 
   zoho:recon:
     desc: "Dry-run Mercury -> Zoho Books reconciliation (docs/zoho-books-recon-plan.md)"
+    vars:
+      YEAR: '{{now | date "2006"}}'
     cmds:
       - task: sync-status:warn
-      - python zoho_books_recon.py --toast .toast_preview_2026.json {{.CLI_ARGS}}
+      - python zoho_books_recon.py --toast .toast_preview_{{.YEAR}}.json {{.CLI_ARGS}}
 
   zoho:recon:apply:
     desc: "Apply Mercury -> Zoho Books reconciliation (resumes from .zoho_recon_state.json; stops at the 1,000/day API cap)"
+    vars:
+      YEAR: '{{now | date "2006"}}'
     cmds:
-      - python zoho_books_recon.py --apply --toast .toast_preview_2026.json {{.CLI_ARGS}}
+      - python zoho_books_recon.py --apply --toast .toast_preview_{{.YEAR}}.json {{.CLI_ARGS}}
 
   zoho:rules:
     desc: Create Zoho bank rules from merchants.yaml (dry run unless -- --apply)
@@ -359,6 +370,21 @@ tasks:
       - launchctl unload ~/Library/LaunchAgents/com.jamal.finance-health.plist 2>/dev/null || true
       - rm -f ~/Library/LaunchAgents/com.jamal.finance-health.plist
       - echo "Removed com.jamal.finance-health"
+
+  books:schedule:
+    desc: "Install the launchd agent that runs the books cycle (task zoho:cycle) daily at 07:30 and at login, once per 20 h; log ~/Library/Logs/finance-books.log"
+    cmds:
+      - cp launchd/com.jamal.finance-books.plist ~/Library/LaunchAgents/com.jamal.finance-books.plist
+      - launchctl unload ~/Library/LaunchAgents/com.jamal.finance-books.plist 2>/dev/null || true
+      - launchctl load ~/Library/LaunchAgents/com.jamal.finance-books.plist
+      - 'echo "Installed com.jamal.finance-books (daily 07:30 + at login; 20 h guard). Log: ~/Library/Logs/finance-books.log"'
+
+  books:unschedule:
+    desc: Remove the books cycle launchd agent
+    cmds:
+      - launchctl unload ~/Library/LaunchAgents/com.jamal.finance-books.plist 2>/dev/null || true
+      - rm -f ~/Library/LaunchAgents/com.jamal.finance-books.plist
+      - echo "Removed com.jamal.finance-books"
 
   fees:
     desc: "Interest, fees, missed payments and recurring charges for one year, personal + business, as docs/fees-interest-<year>.html: pulls Monarch, Zoho Books, Mercury, Toast and the Bills sheet, then renders. -- --year 2026"

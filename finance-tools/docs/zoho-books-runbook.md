@@ -23,9 +23,16 @@ original plan), `zoho-books-recon-report.md` (outcome + API facts),
 
 ## 2. Weekly cycle (after the catch-up)
 
+Unattended, this whole section is `task zoho:cycle` (books_cycle.py): a Zoho-only gate,
+the Toast export through yesterday with no window, the dump, recon apply, month-end
+records, the feed-only apply and records, then `task zoho:books-check`, with reports in
+`data/reports/` and the end stamp `.books_cycle_last_run` that Clearspan reads as the
+agent's last run (docs/books-indicators-proposal.md §4, §7). `task books:schedule`
+installs it daily at 07:30. By hand, step by step:
+
 ```
 cd ~/projects/myagents/finance-tools
-task zoho:toast-export -- --from <last> --to <today>   # new Toast sales days (headless; signs in with TOAST_USERNAME/PASSWORD from .env, a window only if Toast asks for more)
+task zoho:toast-export -- --from <last> --to <yesterday>   # new Toast sales days (headless; signs in with TOAST_USERNAME/PASSWORD from .env, a window only if Toast asks for more). Through YESTERDAY: Toast relabels a same-day range "Today" and the picker check fails (2026-11-17), and a day exported before it is over is never re-pulled
 task zoho:toast-dump            # refresh .toast_preview_2026.json (first re-exports any payout file Toast had not marked SENT)
 task zoho:recon                 # dry run: pairing table, plan, unmatched merchants
 task zoho:recon:apply           # categorize / match / Toast journals; stops cleanly at the API cap

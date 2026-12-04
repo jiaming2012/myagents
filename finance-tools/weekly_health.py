@@ -10,6 +10,9 @@ Runs:
   5. Registry gaps (liabilities the forecast cannot see; Monarch / Zoho Books drift and outages)
   6. Account register (the Bills sheet one-to-one with payments.yaml, Monarch and
      Zoho Books, balances to the cent — see docs/account-register-plan.md)
+  7. Books (the Zoho Books backlog as Clearspan sees it: the four books figures from the
+     snapshot the books cycle wrote, read against the live counts the sync check already
+     fetched, the unmatched lines and the cycle's last run — docs/books-indicators-proposal.md)
 
 A failing data source (expired Monarch login, broken Zoho Books feed) no longer
 aborts the report: the affected section is empty and the outage is reported
@@ -30,7 +33,7 @@ import argparse
 import asyncio
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 try:
@@ -43,6 +46,7 @@ from coverage_report import fetch_monarch_balances, load_payments_yaml
 from registry_gaps import run_checks, format_gaps
 from sync_status import collect as collect_sync_status, warn_lines as sync_warn_lines, banner_html as sync_banner_html
 import account_register
+import books_status
 import debt_plan
 
 from zoho_balances import balances_from_accounts as zoho_balances_from_accounts
@@ -192,9 +196,98 @@ async def gather_all_data():
         "gaps": gaps,
         "sync": sync,
         "register": register,
+        "books": books_view(sync),
         "source_status": status,
         "run_at": datetime.now(),
     }
+
+
+# --- Section 7: the books ---------------------------------------------------------------
+
+BOOKS_LEVELS = {"oldest_unbooked_days": 7, "unmatched_merchants": 1, "unreconciled_months": 1,
+                "toast_export_age_days": 7}   # the proposal's default Thresholds (§7.1), "above"
+CYCLE_STALE_DAYS = 2
+
+
+def books_view(sync, today=None):
+    """The books' backlog from the snapshot the cycle / books-check wrote, read against the
+    live uncategorized counts the sync check already fetched (no Zoho call), the figures
+    Clearspan sees and the cycle's last run. None snapshot: nothing has run yet."""
+    today = today or date.today()
+    stamp = books_status.read_stamp()
+    snap = books_status.load_snapshot()
+    if snap is None:
+        return {"snapshot": None, "figures": [], "as_of": stamp, "stale": []}
+    snap, stale = books_status.apply_live_counts(snap, books_status.live_counts(sync))
+    try:
+        from toast import INPUTS_DIR
+        snap = {**snap, "toast": books_status.toast_coverage(INPUTS_DIR, today)}
+    except Exception:  # noqa: BLE001 - the snapshot's own Toast block then stands
+        pass
+    return {"snapshot": snap, "figures": books_status.figures(snap, today, stamp), "as_of": stamp, "stale": stale}
+
+
+def books_action_items(books, now=None):
+    """What the Operator has to do about the books, one line each, in the proposal's
+    division of labour: merchant codings and a Toast login are the Operator's; the rest
+    is the cycle's, so a cycle that has not run is the item."""
+    now = now or datetime.now(timezone.utc)
+    if books is None or books.get("snapshot") is None:
+        return ["BOOKS: no snapshot yet → task zoho:books-check (the cycle writes it daily)"]
+    f = {x["name"]: x["value"] for x in books["figures"]}
+    items = []
+    n = f.get("unmatched_merchants", 0)
+    if n >= BOOKS_LEVELS["unmatched_merchants"]:
+        items.append(f"BOOKS: {n} unmatched merchant line(s) → a merchants.yaml line, then task zoho:rules -- --apply "
+                     "/ task zoho:feed:rules -- --apply (lines listed in section 7)")
+    d = f.get("oldest_unbooked_days", 0)
+    if d >= BOOKS_LEVELS["oldest_unbooked_days"]:
+        items.append(f"BOOKS: oldest unbooked feed line is {d} days old → task zoho:cycle")
+    m = f.get("unreconciled_months", 0)
+    if m >= BOOKS_LEVELS["unreconciled_months"]:
+        items.append(f"BOOKS: {m} Mercury month(s) without a reconciliation record → task zoho:reconcile -- --apply")
+    t = f.get("toast_export_age_days")
+    if t is None:
+        items.append("BOOKS: no Toast payout export on disk → task zoho:toast-export")
+    elif t >= BOOKS_LEVELS["toast_export_age_days"]:
+        items.append(f"BOOKS: Toast export is {t} days old → task zoho:toast-export (a window may be needed)")
+    stamp = books.get("as_of")
+    if not stamp:
+        items.append("BOOKS: the books cycle has never run → task books:schedule (or task zoho:cycle once)")
+    else:
+        try:
+            at = datetime.fromisoformat(stamp)
+            at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+            age = (now - at).days
+            if age >= CYCLE_STALE_DAYS:
+                items.append(f"BOOKS: the books cycle last ran {age} days ago → task books:schedule / "
+                             "~/Library/Logs/finance-books.log")
+        except ValueError:
+            items.append("BOOKS: the cycle stamp is unreadable → task zoho:cycle")
+    if books.get("stale"):
+        items.append(f"books: {len(books['stale'])} account(s) changed since the snapshot → task zoho:books-check")
+    return items
+
+
+def books_rows(books):
+    """(account, uncategorized, oldest, unmatched, missing months) per live account."""
+    rows = []
+    for a in (books.get("snapshot") or {}).get("accounts", []):
+        lines = a.get("lines") or {}
+        miss = ", ".join(a.get("missing_months") or [])
+        if a.get("blocked_by_uncategorized"):
+            miss += " (blocked by an unbooked line)"
+        rows.append((a.get("name") or a.get("short"), a.get("uncategorized", 0), a.get("oldest_unbooked") or "—",
+                     len(lines.get("unmatched", [])), miss or "—"))
+    return rows
+
+
+def books_unmatched_lines(books):
+    out = []
+    for a in (books.get("snapshot") or {}).get("accounts", []):
+        for s in (a.get("lines") or {}).get("unmatched", []):
+            out.append(f"{a.get('name')}: {s['date']} {s['amount']:,.2f} {s['name']} → {s.get('suggestion', '')}")
+    return out
 
 
 def count_action_items(data):
@@ -266,6 +359,9 @@ def count_action_items(data):
             parts.append(f"{n_bal} row(s) to re-render")
         items.append(f"REGISTER: {', '.join(parts)} → task accounts:check"
                      + ("" if n_member else " / task accounts:sync"))
+
+    # The books (section 7): what only the Operator can clear, and a cycle that is not running
+    items += books_action_items(data.get("books"))
 
     return items
 
@@ -404,6 +500,21 @@ def print_terminal_report(data):
     print(f"  {'─' * 55}")
     print(account_register.format_errors(register, color=sys.stdout.isatty()))
 
+    # --- Section 7: Books ---
+    books = data.get("books") or {}
+    print(f"\n  {Color.BOLD}7. BOOKS{Color.RESET} (Zoho Books backlog as Clearspan sees it)")
+    print(f"  {'─' * 55}")
+    if books.get("snapshot") is None:
+        print(f"    {Color.DIM}no snapshot yet — task zoho:books-check{Color.RESET}")
+    else:
+        print("    " + "   ".join(f"{f['name']}={f['value']} {f['unit']}" for f in books["figures"]))
+        print(f"    cycle last ran: {books.get('as_of') or 'never'}")
+        for name, unc, oldest, unmatched, miss in books_rows(books):
+            if unc or miss != "—":
+                print(f"    {name[:44]:44s} {unc:>3} unbooked  oldest {oldest}  {unmatched} unmatched  missing {miss}")
+        for line in books_unmatched_lines(books):
+            print(f"      {line}")
+
     # --- Action Items ---
     items = count_action_items(data)
     print(f"\n{'━' * 70}")
@@ -414,6 +525,51 @@ def print_terminal_report(data):
     else:
         print(f"  {Color.GREEN}No action items — finances are healthy!{Color.RESET}")
     print(f"{'━' * 70}")
+
+
+def books_section_html(books):
+    """Section 7 for the email: the four figures against their levels, then the accounts
+    with anything unbooked or unreconciled, then the unmatched lines with the
+    merchants.yaml line to add."""
+    td = 'style="padding: 6px 8px; border: 1px solid #e5e7eb;"'
+    th = 'style="padding: 6px 8px; border: 1px solid #e5e7eb; text-align: left;"'
+    if not books or books.get("snapshot") is None:
+        return ('<h3 style="color: #1f2937;">Books</h3>'
+                '<p style="color: #6b7280; margin-bottom: 16px;">No books snapshot yet — <code>task zoho:books-check</code>; '
+                'the books cycle writes it daily once <code>task books:schedule</code> is installed.</p>')
+    fig_rows = ""
+    for f in books["figures"]:
+        level = BOOKS_LEVELS.get(f["name"])
+        red = level is not None and f["value"] >= level
+        fig_rows += (f'<tr style="background: {"#fee2e2" if red else "#ffffff"};">'
+                     f'<td {td}>{f["name"]}</td>'
+                     f'<td {td.replace("1px solid", "1px solid").replace(";", "; text-align: right;", 1)}>{f["value"]} {f["unit"]}</td>'
+                     f'<td {td}>{"above " + str(level) if level is not None else ""}</td></tr>\n')
+    acct_rows = ""
+    for name, unc, oldest, unmatched, miss in books_rows(books):
+        if not unc and miss == "—":
+            continue
+        acct_rows += (f'<tr><td {td}>{name}</td><td {td}>{unc}</td><td {td}>{oldest}</td>'
+                      f'<td {td}>{unmatched}</td><td {td}>{miss}</td></tr>\n')
+    acct_html = ""
+    if acct_rows:
+        acct_html = (f'<table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">'
+                     f'<tr style="background: #f3f4f6;"><th {th}>Account</th><th {th}>Unbooked</th><th {th}>Oldest</th>'
+                     f'<th {th}>Unmatched</th><th {th}>Months without a record</th></tr>\n{acct_rows}</table>')
+    unmatched = books_unmatched_lines(books)
+    unmatched_html = ""
+    if unmatched:
+        unmatched_html = ('<p style="color: #374151; font-size: 13px; margin-bottom: 4px;">Unmatched lines — add the pattern, then '
+                          '<code>task zoho:rules -- --apply</code> / <code>task zoho:feed:rules -- --apply</code>:</p>'
+                          '<ul style="color: #374151; font-size: 13px; padding-left: 20px; margin-top: 0;">'
+                          + "".join(f"<li>{u}</li>" for u in unmatched) + "</ul>")
+    return f"""
+<h3 style="color: #1f2937;">Books (Zoho Books backlog)</h3>
+<p style="color: #6b7280; font-size: 13px;">Cycle last ran: {books.get("as_of") or "never"}. Snapshot read against the live feed counts; <code>task zoho:books-check</code> for the full breakdown.</p>
+<table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">
+<tr style="background: #f3f4f6;"><th {th}>Figure</th><th {th}>Value</th><th {th}>Level</th></tr>
+{fig_rows}</table>
+{acct_html}{unmatched_html}"""
 
 
 def build_health_email_html(data):
@@ -557,6 +713,8 @@ def build_health_email_html(data):
     else:
         register_html = '<p style="color: #16a34a; margin-bottom: 16px;">Account register: one-to-one</p>'
 
+    books_html = books_section_html(data.get("books"))
+
     # Action items HTML
     action_html = ""
     if items:
@@ -636,6 +794,7 @@ def build_health_email_html(data):
 
 {gaps_html}
 {register_html}
+{books_html}
 {action_html}
 
 <p style="color: #9ca3af; font-size: 12px; margin-top: 24px;">Generated by Banking Payment Forecaster</p>

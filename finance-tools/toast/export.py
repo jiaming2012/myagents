@@ -86,6 +86,9 @@ LOGIN_INSTRUCTION = (
     "I'll continue automatically."
 )
 CREDENTIAL_INSTRUCTION = f"→ Toast wants a login — signing in headless as {USERNAME_ENV}."
+NO_WINDOW_ENV = "TOAST_EXPORT_NO_WINDOW"
+NO_WINDOW_MESSAGE = ("Toast wants more than the credentials and no window is allowed (--no-window): "
+                     "run `task zoho:toast-export` by hand and finish the login in the window")
 
 
 class PreflightError(Exception):
@@ -425,8 +428,16 @@ def run_export(
     profile: Path | None = None,
     say: Callable[[str], None] = print,
     session_factory=None,
+    allow_window: bool | None = None,
 ) -> int:
-    """Plan → (browser) → verify. Returns the exit code."""
+    """Plan → (browser) → verify. Returns the exit code.
+
+    `allow_window=False` (the `--no-window` flag, or TOAST_EXPORT_NO_WINDOW=1 in the
+    environment, which the books cycle sets so the dump's re-exports inherit it) makes a
+    login that would need a visible window fail at once with exit 3, instead of waiting
+    AUTH_TIMEOUT_S for an operator who is not there."""
+    if allow_window is None:
+        allow_window = os.getenv(NO_WINDOW_ENV, "") not in ("1", "true", "yes")
     today = today or date.today()
     to_date = to_date or today
     if from_date is None:
@@ -468,6 +479,8 @@ def run_export(
                 failures = _download_all(page, inputs_dir, plan, say)
         if not live:
             # Toast wants more than the credentials: that needs a visible window, once.
+            if not allow_window:
+                raise AuthTimeout(NO_WINDOW_MESSAGE)
             with _session(session_factory, profile, headless=False) as page:
                 ensure_logged_in(page, PAYOUTS_URL, say, creds=creds)
             with _session(session_factory, profile, headless=True) as page:

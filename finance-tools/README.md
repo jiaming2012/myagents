@@ -241,9 +241,25 @@ task zoho:feed / zoho:feed:apply          # feed-only accounts: BoA, Lafayette F
 task zoho:reconcile / zoho:feed:reconcile -- --apply   # month-end records
 ```
 
+Unattended, the whole cycle is one target, the books agent of
+`docs/books-indicators-proposal.md`:
+
 ```bash
-task zoho:toast-export -- --from YYYY-MM-DD   # download new Toast payout + sales-day zips (headless; signs in with TOAST_USERNAME/PASSWORD)
-task zoho:toast-dump                          # preview every Mercury Toast credit's split -> .toast_preview_2026.json
+task zoho:cycle                 # Zoho-only gate, Toast export through yesterday (--no-window), dump, recon apply, month-end records, feed-only apply + records, books-check; reports in data/reports/; stamps .books_cycle_last_run
+task zoho:cycle -- --dry-run    # print the plan
+task books:schedule             # launchd: daily 07:30 + at login, once per 20 h; log ~/Library/Logs/finance-books.log
+task zoho:books-check           # the books' backlog as Clearspan sees it; rewrites the snapshot, never the stamp
+```
+
+The cycle stops at unmatched merchants by design: they show up in the health email's
+section 7, in Clearspan's `unmatched_merchants` figure and in `books_status`, with the
+`merchants.yaml` line to add. A Toast login that needs a window exits 3 at once under
+`--no-window` instead of waiting; run `task zoho:toast-export` by hand. The stamp is what
+Clearspan reads as the agent's last run, so a cycle that stops firing shows as overdue.
+
+```bash
+task zoho:toast-export -- --from YYYY-MM-DD --to <yesterday>   # download new Toast payout + sales-day zips (headless; signs in with TOAST_USERNAME/PASSWORD; through yesterday: a same-day range reads "Today" and fails the picker check)
+task zoho:toast-dump                          # preview every Mercury Toast credit's split -> .toast_preview_<year>.json
 task zoho:toast-preview -- --from D --to D    # read one day's split on screen
 task zoho:toast-test                          # the Toast module's unit tests, no network
 ```
